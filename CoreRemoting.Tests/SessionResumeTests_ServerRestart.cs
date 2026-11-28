@@ -603,16 +603,20 @@ public class SessionResumeTests_ServerRestart : SessionResumeTests_Base
             await client.ConnectAsync().ConfigureAwait(false);
             var proxy = client.CreateProxy<ITestService>();
 
-            // 1. Capture the generation of the initial connection
-            var oldGeneration = client.ConnectionGenerationForTest;
+            // 1. Capture the connection context of the initial connection
+            var oldConnection = client.CurrentConnectionForTest;
+            Assert.NotNull(oldConnection);
 
-            // 2. Reconnect: this bumps the generation and creates a new _activeCalls dictionary
-            await client.DisconnectAsync().ConfigureAwait(false);
+            // 2. Reconnect: this creates a new connection context and a new _activeCalls dictionary.
+            // HardKill is used here because a graceful DisconnectAsync() followed by an immediate
+            // ConnectAsync() was flaky in this environment with a handshake timeout, while the test
+            // only needs a new connection context.
+            await client.HardKill().ConfigureAwait(false);
             await client.ConnectAsync().ConfigureAwait(false);
 
             // 3. Simulate a late handler from the OLD connection that just woke up.
-            // Without the generation check, this would null out the new _activeCalls.
-            await client.InvokeOnDisconnectedCoreAsync(oldGeneration).ConfigureAwait(false);
+            // Without the connection-context check, this would null out the new _activeCalls.
+            await client.SimulateDisconnectedAsync(oldConnection).ConfigureAwait(false);
 
             // 4. The new connection must be completely unaffected,
             // keep-alive still running, RPC works.

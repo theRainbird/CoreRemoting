@@ -65,9 +65,19 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
     private Guid _rememberedSessionId;
     private int _missedPongs;
     private int _reconnectLoopActive;
-    private bool _hasConnectedBefore;
+    private volatile bool _hasConnectedBefore;
     private CancellationTokenSource _reconnectCts = new();
     private long _connectionGeneration;
+
+    // Each established connection is represented by an immutable context object.
+    // Disconnect handling is bound to that exact context, so a late event from an
+    // old connection cannot be mistaken for the current one.
+    private volatile ClientConnection _currentConnection;
+    private Task _pendingConnectTask;
+    private Task _pendingDisconnectTask;
+    private long _goodbyeExpectedGeneration;
+    private Action _disconnectHandler;
+    private readonly object _disconnectHandlerLock = new();
 
     // ReSharper disable once InconsistentNaming
     private static readonly ConcurrentDictionary<string, IRemotingClient> _clientInstances = new();
@@ -145,7 +155,6 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
         _channel = config.Channel ?? new TcpClientChannel();
 
         _channel.Init(this);
-        _channel.Disconnected += OnDisconnected;
         _rawMessageTransport = _channel.RawMessageTransport;
         _rawMessageTransport.ReceiveMessage += OnMessage;
         _rawMessageTransport.ErrorOccured += (s, exception) =>
@@ -171,16 +180,71 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
         DefaultRemotingClient ??= this;
     }
 
-    private async void OnDisconnected()
+    /// <summary>
+    /// Attaches a disconnect handler that is bound to the specified connection context.
+    /// </summary>
+    /// <param name="connection">The connection context whose disconnect events should be handled.</param>
+    /// <remarks>
+    /// Any previously attached disconnect handler is removed before the new handler is subscribed.
+    /// </remarks>
+    private void AttachDisconnectHandler(ClientConnection connection)
     {
-        // capture the generation synchronously, before any await, so that a
-        // late-resuming handler from an old connection is recognized as stale
-        var generation = Interlocked.Read(ref _connectionGeneration);
+        lock (_disconnectHandlerLock)
+        {
+            if (_disconnectHandler != null && _channel != null)
+                _channel.Disconnected -= _disconnectHandler;
+
+            _disconnectHandler = () => OnDisconnected(connection);
+
+            if (_channel != null)
+                _channel.Disconnected += _disconnectHandler;
+        }
+    }
+
+    /// <summary>
+    /// Detaches the currently subscribed disconnect handler from the channel.
+    /// </summary>
+    private void DetachDisconnectHandler()
+    {
+        lock (_disconnectHandlerLock)
+        {
+            if (_disconnectHandler == null)
+                return;
+
+            if (_channel != null)
+                _channel.Disconnected -= _disconnectHandler;
+
+            _disconnectHandler = null;
+        }
+    }
+
+    /// <summary>
+    /// Handles a disconnect notification for a specific connection context.
+    /// </summary>
+    /// <param name="connection">The connection context reported by the channel.</param>
+    /// <remarks>
+    /// This is a thin asynchronous adapter. It ignores stale connections and routes
+    /// disconnect errors to <see cref="OnError"/>.
+    /// </remarks>
+    private async void OnDisconnected(ClientConnection connection)
+    {
+        if (!ReferenceEquals(_currentConnection, connection))
+            return;
+
         try
         {
+            Task disconnectTask;
+
             using (await _connectLock)
-                await OnDisconnectedCore(generation)
-                    .ConfigureAwait(false);
+            {
+                if (!ReferenceEquals(_currentConnection, connection))
+                    return;
+
+                disconnectTask = BeginDisconnectAsync(connection, quiet: true);
+            }
+
+            await disconnectTask
+                .ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -188,12 +252,109 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
         }
     }
 
-    private async Task OnDisconnectedCore(long generation)
+    /// <summary>
+    /// Claims the disconnect operation for the specified connection and starts cleanup.
+    /// </summary>
+    /// <param name="connection">The connection to disconnect.</param>
+    /// <param name="quiet">When <c>true</c>, no goodbye message is sent to the server.</param>
+    /// <returns>A task that completes when the disconnect cleanup has finished.</returns>
+    /// <remarks>
+    /// The caller must hold <c>_connectLock</c>. The returned task is awaited outside
+    /// the lock so that slow disconnect work does not block connect operations.
+    /// </remarks>
+    private Task BeginDisconnectAsync(ClientConnection connection, bool quiet)
     {
-        // Caller holds _connectLock. Reject stale generations here so that
-        // ConnectAsync (which needs the same lock) cannot race with this cleanup.
-        if (generation != Interlocked.Read(ref _connectionGeneration))
-            return;
+        // Caller holds _connectLock.
+        if (!ReferenceEquals(_currentConnection, connection))
+            return connection.DisconnectTask;
+
+        if (!connection.TryClaimDisconnect())
+            return connection.DisconnectTask;
+
+        var completion = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        connection.SetDisconnectTask(completion);
+
+        _currentConnection = null;
+        _isConnected.Reset();
+
+        DetachDisconnectHandler();
+        StopKeepSessionAliveTimer();
+
+        bool graceful;
+        bool hasSession = false;
+        Guid sessionId = Guid.Empty;
+        byte[] sessionKey = null;
+
+        lock (_sessionLock)
+        {
+            graceful = _sessionClosedByServer.Value;
+            _sessionClosedByServer.Reset();
+
+            if (_sessionId != Guid.Empty)
+            {
+                hasSession = true;
+                sessionId = _sessionId;
+                sessionKey = _sharedSecret;
+                _sessionId = Guid.Empty;
+                _sharedSecret = null;
+            }
+        }
+
+        _pendingDisconnectTask = completion.Task;
+
+        var cleanup = RunDisconnectCleanupAsync(
+            connection,
+            quiet,
+            graceful,
+            hasSession,
+            sessionId,
+            sessionKey);
+
+        cleanup.ContinueWith(
+            t =>
+            {
+                if (t.IsFaulted)
+                    completion.TrySetException(t.Exception?.InnerException ?? t.Exception);
+                else if (t.IsCanceled)
+                    completion.TrySetCanceled();
+                else
+                    completion.TrySetResult(true);
+
+                if (ReferenceEquals(_pendingDisconnectTask, completion.Task))
+                    Interlocked.CompareExchange(ref _pendingDisconnectTask, null, completion.Task);
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        return completion.Task;
+    }
+
+    /// <summary>
+    /// Performs the slow part of disconnect cleanup for a claimed connection.
+    /// </summary>
+    /// <param name="connection">The connection being disconnected.</param>
+    /// <param name="quiet">When <c>true</c>, no goodbye message is sent to the server.</param>
+    /// <param name="graceful">When <c>true</c>, the server closed the session gracefully.</param>
+    /// <param name="hasSession">When <c>true</c>, a session was captured before disconnect.</param>
+    /// <param name="sessionId">The captured session identifier.</param>
+    /// <param name="sessionKey">The captured session key.</param>
+    /// <returns>A task that completes when cleanup has finished.</returns>
+    private async Task RunDisconnectCleanupAsync(
+        ClientConnection connection,
+        bool quiet,
+        bool graceful,
+        bool hasSession,
+        Guid sessionId,
+        byte[] sessionKey)
+    {
+        _currentlyPendingMessagesCounter.Signal();
+
+        await _currentlyPendingMessagesCounter.WaitAsync()
+            .ExpireMs(_config.WaitTimeForCurrentlyProcessedMessagesOnDispose)
+            .ConfigureAwait(false);
 
         Dictionary<Guid, ClientRpcContext> activeCalls;
 
@@ -203,32 +364,185 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
             _activeCalls = null;
         }
 
-        if (activeCalls == null)
-            return; // already handled for this generation
-
-        StopKeepSessionAliveTimer();
-        _goodbyeCompletedEvent.Set();
-
-        var graceful = _sessionClosedByServer.Value;
-        _sessionClosedByServer.Reset();
-
-        EnsureAutoReconnectLoop();
-
-        foreach (var activeCall in activeCalls)
+        if (!quiet &&
+            hasSession &&
+            connection.Channel != null &&
+            connection.Channel.IsConnected &&
+            connection.Channel.RawMessageTransport != null)
         {
-            if (graceful)
+            var sharedSecret =
+                MessageEncryption
+                    ? sessionKey ?? sessionId.ToByteArray()
+                    : null;
+
+            var goodbyeMessage =
+                new GoodbyeMessage
+                {
+                    SessionId = sessionId
+                };
+
+            var wireMessage =
+                MessageEncryptionManager.CreateWireMessage(
+                    messageType: "goodbye",
+                    serializer: Serializer,
+                    serializedMessage: Serializer.Serialize(goodbyeMessage),
+                    keyPair: _keyPair,
+                    sharedSecret: sharedSecret);
+
+            var rawData = Serializer.Serialize(wireMessage);
+
+            Interlocked.Exchange(ref _goodbyeExpectedGeneration, connection.Generation);
+            _goodbyeCompletedEvent.Reset();
+
+            try
             {
-                activeCall.Value.Error = false;
-                activeCall.Value.RemoteException = null;
-                activeCall.Value.TaskSource.TrySetResult(null);
+                await connection.Channel.RawMessageTransport.SendMessageAsync(rawData)
+                    .ConfigureAwait(false);
             }
-            else
+            catch (Exception ex)
             {
-                activeCall.Value.Error = true;
-                activeCall.Value.RemoteException = new RemoteInvocationException("Server Disconnected");
-                activeCall.Value.TaskSource.TrySetResult(null);
+                OnError(ex);
+            }
+
+            await _goodbyeCompletedEvent.WaitAsync()
+                .ExpireMs(_config.WaitTimeForGoodbyeOnDisconnect)
+                .ConfigureAwait(false);
+
+            Interlocked.CompareExchange(ref _goodbyeExpectedGeneration, 0L, connection.Generation);
+        }
+
+        if (connection.Channel != null)
+        {
+            try
+            {
+                using (await _channelLock)
+                {
+                    if (connection.Channel is IClientChannel channel)
+                        await channel.DisconnectAsync()
+                            .ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                OnError(ex);
             }
         }
+
+        if (activeCalls != null)
+        {
+            foreach (var activeCall in activeCalls)
+            {
+                if (graceful)
+                {
+                    activeCall.Value.Error = false;
+                    activeCall.Value.RemoteException = null;
+                    activeCall.Value.TaskSource.TrySetResult(null);
+                }
+                else
+                {
+                    activeCall.Value.Error = true;
+                    activeCall.Value.RemoteException = new RemoteInvocationException("Server Disconnected");
+                    activeCall.Value.TaskSource.TrySetResult(null);
+                }
+            }
+        }
+
+        _handshakeCompletedTaskSource = new();
+        _authenticationCompletedTaskSource = new();
+        Identity = null;
+
+        EnsureAutoReconnectLoop();
+    }
+
+    /// <summary>
+    /// Verifies that the specified connection is still the current connection.
+    /// </summary>
+    /// <param name="connection">The connection to verify.</param>
+    /// <exception cref="OperationCanceledException">
+    /// Thrown when the connection was replaced or disconnected during connect.
+    /// </exception>
+    private void EnsureConnectionStillCurrent(ClientConnection connection)
+    {
+        if (!ReferenceEquals(_currentConnection, connection))
+            throw new OperationCanceledException("Connection was replaced or disconnected during connect.");
+    }
+
+    /// <summary>
+    /// Clears the pending connect task if it still references the specified task.
+    /// </summary>
+    /// <param name="task">The connect task to clear.</param>
+    private void ClearPendingConnectTask(Task task)
+    {
+        if (ReferenceEquals(_pendingConnectTask, task))
+            Interlocked.CompareExchange(ref _pendingConnectTask, null, task);
+    }
+
+    /// <summary>
+    /// Clears the pending disconnect task if it still references the specified task.
+    /// </summary>
+    /// <param name="task">The disconnect task to clear.</param>
+    private void ClearPendingDisconnectTask(Task task)
+    {
+        if (ReferenceEquals(_pendingDisconnectTask, task))
+            Interlocked.CompareExchange(ref _pendingDisconnectTask, null, task);
+    }
+
+    /// <summary>
+    /// Awaits a disconnect task and routes failures to <see cref="OnError"/>.
+    /// </summary>
+    /// <param name="disconnectTask">The disconnect task to await. May be <c>null</c>.</param>
+    /// <returns>A task that completes when the disconnect task has been observed.</returns>
+    private async Task AwaitDisconnectTaskAsync(Task disconnectTask)
+    {
+        if (disconnectTask == null)
+            return;
+
+        try
+        {
+            await disconnectTask
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            OnError(ex);
+        }
+    }
+
+    /// <summary>
+    /// Simulates a disconnect callback for a captured connection.
+    /// </summary>
+    /// <param name="connection">The connection to simulate as disconnected.</param>
+    /// <returns>A task that completes when the simulated disconnect has finished.</returns>
+    private Task SimulateDisconnectedCoreAsync(ClientConnection connection)
+    {
+        if (connection == null)
+            return Task.CompletedTask;
+
+        if (!ReferenceEquals(_currentConnection, connection))
+            return connection.DisconnectTask;
+
+        return SimulateDisconnectedInternalAsync(connection);
+    }
+
+    /// <summary>
+    /// Performs the lock-protected part of a simulated disconnect.
+    /// </summary>
+    /// <param name="connection">The connection to simulate as disconnected.</param>
+    /// <returns>A task that completes when the simulated disconnect has finished.</returns>
+    private async Task SimulateDisconnectedInternalAsync(ClientConnection connection)
+    {
+        Task disconnectTask;
+
+        using (await _connectLock)
+        {
+            if (!ReferenceEquals(_currentConnection, connection))
+                return;
+
+            disconnectTask = BeginDisconnectAsync(connection, quiet: true);
+        }
+
+        await disconnectTask
+            .ConfigureAwait(false);
     }
 
     #endregion
@@ -453,108 +767,139 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
         if (IsConnected && HasSession)
             return;
 
+        ClientConnection connection = null;
+        TaskCompletionSource<bool> connectCompletion = null;
+
+        while (true)
+        {
+            Task waitTask = null;
+            bool waitIsConnect = false;
+
+            using (await _connectLock)
+            {
+                if (IsDisposing)
+                    throw new ObjectDisposedException(nameof(RemotingClient));
+
+                if (IsConnected && HasSession)
+                    return;
+
+                if (_pendingDisconnectTask != null)
+                {
+                    waitTask = _pendingDisconnectTask;
+                }
+                else if (_pendingConnectTask != null)
+                {
+                    waitTask = _pendingConnectTask;
+                    waitIsConnect = true;
+                }
+                else
+                {
+                    if (_channel == null)
+                        throw new RemotingException("No client channel configured.");
+
+                    // an explicit connect ends any manual-disconnect suppression of auto-reconnect
+                    _manualDisconnect.Reset();
+
+                    var generation = Interlocked.Increment(ref _connectionGeneration);
+                    connection = new ClientConnection(generation, _channel);
+                    connectCompletion = new TaskCompletionSource<bool>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+
+                    _pendingConnectTask = connectCompletion.Task;
+
+                    using (await _activeCallsLock)
+                    {
+                        _activeCalls = new();
+                        _goodbyeCompletedEvent.Reset();
+                    }
+
+                    Interlocked.Exchange(ref _goodbyeExpectedGeneration, 0);
+                    _currentConnection = connection;
+
+                    AttachDisconnectHandler(connection);
+
+                    _isConnected.Set();
+
+                    // reset heartbeat bookkeeping for the new connection
+                    _pingPending.Reset();
+                    Interlocked.Exchange(ref _missedPongs, 0);
+
+                    // prepare a fresh handshake/authentication cycle. This is also required for session resume,
+                    // where the previous cycle's task sources are already completed and authentication must run again
+                    _handshakeCompletedTaskSource = new();
+                    _authenticationCompletedTaskSource = new();
+                    _isAuthenticated.Reset();
+                    Identity = null;
+
+                    break;
+                }
+            }
+
+            if (waitTask == null)
+                continue;
+
+            if (waitIsConnect)
+            {
+                await waitTask.ConfigureAwait(false);
+
+                if (IsConnected && HasSession)
+                    return;
+
+                continue;
+            }
+
+            try
+            {
+                await waitTask.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                OnError(ex);
+            }
+        }
+
         ReconnectedEventArgs reconnectedArgs = null;
 
-        using (await _connectLock)
+        // remember what we are trying to resume, so we can tell after the handshake
+        // whether the session was actually resumed
+        var requestedSessionId = ResumableSessionId;
+        var isReconnect = _hasConnectedBefore;
+
+        try
         {
-            if (IsConnected && HasSession)
-                return;
-
-            if (_channel == null)
-                throw new RemotingException("No client channel configured.");
-
-            // an explicit connect ends any manual-disconnect suppression of auto-reconnect
-            _manualDisconnect.Reset();
-
-            _isConnected.Set();
-
-            // reset heartbeat bookkeeping for the new connection
-            _pingPending.Reset();
-            Interlocked.Exchange(ref _missedPongs, 0);
-
-            using (await _activeCallsLock)
-            {
-                _activeCalls = new();
-
-                // The new connection has its own generation; a late disconnect handler
-                // from the previous connection will see the mismatch and bail out.
-                Interlocked.Increment(ref _connectionGeneration);
-
-                // Reset the goodbye event while still holding the lock, so a handler
-                // that raced us past the generation check cannot flip it for the new one.
-                _goodbyeCompletedEvent.Reset();
-            }
-
-            // prepare a fresh handshake/authentication cycle. This is also required for session resume,
-            // where the previous cycle's task sources are already completed and authentication must run again
-            _handshakeCompletedTaskSource = new();
-            _authenticationCompletedTaskSource = new();
-            _isAuthenticated.Reset();
-            Identity = null;
-
-            // remember what we are trying to resume, so we can tell after the handshake
-            // whether the session was actually resumed
-            var requestedSessionId = ResumableSessionId;
-            var isReconnect = _hasConnectedBefore;
-
             // clear any stale transport error left over from a previous connection,
             // so a reconnect isn't failed by the old socket's disconnect error
-            if (_channel.RawMessageTransport != null)
-                _channel.RawMessageTransport.LastException = null;
+            if (connection.Channel.RawMessageTransport != null)
+                connection.Channel.RawMessageTransport.LastException = null;
 
-            try
-            {
-                await _channel.ConnectAsync()
-                    .ConfigureAwait(false);
-
-                if (_channel.RawMessageTransport.LastException != null)
-                    throw _channel.RawMessageTransport.LastException;
-
-                await _handshakeCompletedTaskSource.Task.Timeout(
-                    _config.ConnectionTimeout, () =>
-                        throw new NetworkException("Handshake with server failed."))
+            await connection.Channel.ConnectAsync()
                 .ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                // roll back the logical connection state, so a failed connect
-                // doesn't leave _isConnected set without a live channel/session
-                await DisconnectCoreAsync(quiet: true)
-                    .ConfigureAwait(false);
 
-                throw;
-            }
+            EnsureConnectionStillCurrent(connection);
 
-            try
-            {
-                await AuthenticateAsync()
-                    .ConfigureAwait(false);
-            }
-            catch (SecurityException)
-            {
-                // an explicit authentication failure is a deterministic rejection:
-                // suppress the background auto-reconnect and require an explicit
-                // Connect retry (which resets the suppression)
-                _manualDisconnect.Set();
+            if (connection.Channel.RawMessageTransport != null &&
+                connection.Channel.RawMessageTransport.LastException != null)
+                throw connection.Channel.RawMessageTransport.LastException;
 
-                await DisconnectCoreAsync(quiet: true)
-                    .ConfigureAwait(false);
+            await _handshakeCompletedTaskSource.Task.Timeout(
+                _config.ConnectionTimeout, () =>
+                    throw new NetworkException("Handshake with server failed."))
+                .ConfigureAwait(false);
 
-                throw;
-            }
-            catch (Exception)
-            {
-                await DisconnectCoreAsync(quiet: true)
-                    .ConfigureAwait(false);
+            EnsureConnectionStillCurrent(connection);
 
-                throw;
-            }
+            await AuthenticateAsync()
+                .ConfigureAwait(false);
+
+            EnsureConnectionStillCurrent(connection);
 
             // re-establish event subscriptions that the new connection (or a new
             // server instance) doesn't know about yet
             var subscriptionsRestored =
                 await RestoreSubscriptionsAsync()
                     .ConfigureAwait(false);
+
+            EnsureConnectionStillCurrent(connection);
 
             StartKeepSessionAliveTimer();
 
@@ -571,6 +916,65 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
                     sessionId: SessionId ?? Guid.Empty,
                     subscriptionsRestored: subscriptionsRestored);
             }
+
+            using (await _connectLock)
+            {
+                ClearPendingConnectTask(connectCompletion.Task);
+
+                if (!ReferenceEquals(_currentConnection, connection))
+                {
+                    var canceled = new OperationCanceledException(
+                        "Connection was disconnected before connect completed.");
+
+                    connectCompletion.TrySetException(canceled);
+                    throw canceled;
+                }
+            }
+
+            connectCompletion.TrySetResult(true);
+        }
+        catch (SecurityException ex)
+        {
+            // an explicit authentication failure is a deterministic rejection:
+            // suppress the background auto-reconnect and require an explicit
+            // Connect retry (which resets the suppression)
+            _manualDisconnect.Set();
+
+            Task rollbackTask = null;
+
+            using (await _connectLock)
+            {
+                ClearPendingConnectTask(connectCompletion.Task);
+
+                if (ReferenceEquals(_currentConnection, connection))
+                    rollbackTask = BeginDisconnectAsync(connection, quiet: true);
+            }
+
+            await AwaitDisconnectTaskAsync(rollbackTask)
+                .ConfigureAwait(false);
+
+            connectCompletion.TrySetException(ex);
+
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Task rollbackTask = null;
+
+            using (await _connectLock)
+            {
+                ClearPendingConnectTask(connectCompletion.Task);
+
+                if (ReferenceEquals(_currentConnection, connection))
+                    rollbackTask = BeginDisconnectAsync(connection, quiet: true);
+            }
+
+            await AwaitDisconnectTaskAsync(rollbackTask)
+                .ConfigureAwait(false);
+
+            connectCompletion.TrySetException(ex);
+
+            throw;
         }
 
         AfterConnect?.Invoke();
@@ -604,94 +1008,22 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
             lock (_sessionLock)
                 _rememberedSessionId = Guid.Empty;
 
+        Task disconnectTask = null;
+
         using (await _connectLock)
-            await DisconnectCoreAsync(quiet)
-                .ConfigureAwait(false);
-
-        AfterDisconnect?.Invoke();
-    }
-
-    private async Task DisconnectCoreAsync(bool quiet = false)
-    {
-        if (!_isConnected.TryReset())
-            return;
-
-        _currentlyPendingMessagesCounter.Signal();
-
-        await _currentlyPendingMessagesCounter.WaitAsync()
-            .ExpireMs(_config.WaitTimeForCurrentlyProcessedMessagesOnDispose)
-                .ConfigureAwait(false);
-
-        if (_channel == null)
-            return;
-
-        Guid sessionId;
-        byte[] sessionKey;
-        lock (_sessionLock)
         {
-            if (_sessionId == Guid.Empty)
-                return;
-            sessionId = _sessionId;
-            sessionKey = _sharedSecret;
-            _sessionId = Guid.Empty;
-            _sharedSecret = null;
+            var connection = _currentConnection;
+
+            if (connection != null)
+                disconnectTask = BeginDisconnectAsync(connection, quiet);
+            else
+                disconnectTask = _pendingDisconnectTask;
         }
 
-        StopKeepSessionAliveTimer();
-
-        var sharedSecret =
-            MessageEncryption
-                ? sessionKey ?? sessionId.ToByteArray()
-                : null;
-
-        if (!quiet && _channel.IsConnected)
-        {
-            var goodbyeMessage =
-                new GoodbyeMessage
-                {
-                    SessionId = sessionId
-                };
-
-            var wireMessage =
-                MessageEncryptionManager.CreateWireMessage(
-                    messageType: "goodbye",
-                    serializer: Serializer,
-                    serializedMessage: Serializer.Serialize(goodbyeMessage),
-                    keyPair: _keyPair,
-                    sharedSecret: sharedSecret);
-
-            var rawData = Serializer.Serialize(wireMessage);
-
-            _goodbyeCompletedEvent.Reset();
-
-            try
-            {
-                await _channel.RawMessageTransport.SendMessageAsync(rawData)
-                    .ConfigureAwait(false);
-            }
-            catch
-            {
-                // ignored
-                // TODO: dispatch the exception
-            }
-
-            await _goodbyeCompletedEvent.WaitAsync().ExpireMs(_config.WaitTimeForGoodbyeOnDisconnect)
-                .ConfigureAwait(false);
-        }
-
-        using (await _channelLock)
-        {
-            if (_channel is IClientChannel channel)
-                await channel.DisconnectAsync()
-                    .ConfigureAwait(false);
-        }
-
-        await OnDisconnectedCore(Interlocked.Read(ref _connectionGeneration))
+        await AwaitDisconnectTaskAsync(disconnectTask)
             .ConfigureAwait(false);
 
-        _handshakeCompletedTaskSource = new();
-        _authenticationCompletedTaskSource = new();
-        Identity = null;
+        AfterDisconnect?.Invoke();
     }
 
     /// <summary>
@@ -729,10 +1061,19 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
         Interlocked.Read(ref _connectionGeneration);
 
     /// <summary>
-    /// Simulates late transport Disconnect call, exposed for unit tests only.
+    /// Gets the current connection context, exposed for unit tests only.
     /// </summary>
-    internal Task InvokeOnDisconnectedCoreAsync(long generation) =>
-        OnDisconnectedCore(generation);
+    internal ClientConnection CurrentConnectionForTest =>
+        _currentConnection;
+
+    /// <summary>
+    /// Simulates a late transport Disconnect callback for a captured connection,
+    /// exposed for unit tests only.
+    /// </summary>
+    /// <param name="connection">The captured connection context to simulate as disconnected.</param>
+    /// <returns>A task that completes when the simulated disconnect has finished.</returns>
+    internal Task SimulateDisconnectedAsync(ClientConnection connection) =>
+        SimulateDisconnectedCoreAsync(connection);
 
     /// <summary>
     /// Starts the keep session alive timer.
@@ -782,7 +1123,11 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
 
         if (!HasSession)
         {
-            OnDisconnected();
+            var connection = _currentConnection;
+
+            if (connection != null)
+                OnDisconnected(connection);
+
             return;
         }
 
@@ -1093,10 +1438,27 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
     }
 
     /// <summary>
-    /// Processes a goodbye message.
+    /// Processes a goodbye message and completes the goodbye wait only for the
+    /// connection generation that explicitly expects it.
     /// </summary>
-    private void ProcessGoodbyeMessage(WireMessage message) =>
-        _goodbyeCompletedEvent.Set();
+    /// <param name="message">The goodbye wire message received from the server.</param>
+    private void ProcessGoodbyeMessage(WireMessage message)
+    {
+        _ = message;
+
+        var expected = Interlocked.Read(ref _goodbyeExpectedGeneration);
+
+        if (expected == 0)
+            return;
+
+        var current = _currentConnection;
+
+        if (current != null && current.Generation != expected)
+            return;
+
+        if (Interlocked.CompareExchange(ref _goodbyeExpectedGeneration, 0L, expected) == expected)
+            _goodbyeCompletedEvent.Set();
+    }
 
     /// <summary>
     /// Processes a session_closed message.
@@ -1121,9 +1483,20 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
         // Note: this is intentionally NOT treated as a manual disconnect, so that
         // with AutoReconnect enabled the client re-establishes the connection
         // after the server closed the session.
+        Task disconnectTask = null;
+
         using (await _connectLock)
-            await DisconnectCoreAsync(quiet: true)
-                .ConfigureAwait(false);
+        {
+            var connection = _currentConnection;
+
+            if (connection != null)
+                disconnectTask = BeginDisconnectAsync(connection, quiet: true);
+            else
+                disconnectTask = _pendingDisconnectTask;
+        }
+
+        await AwaitDisconnectTaskAsync(disconnectTask)
+            .ConfigureAwait(false);
 
         AfterDisconnect?.Invoke();
     }
@@ -1449,11 +1822,22 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
 
         _ = Task.Run(async () =>
         {
+            Task disconnectTask = null;
+
             try
             {
                 using (await _connectLock)
-                    await DisconnectCoreAsync(quiet: true)
-                        .ConfigureAwait(false);
+                {
+                    var connection = _currentConnection;
+
+                    if (connection != null)
+                        disconnectTask = BeginDisconnectAsync(connection, quiet: true);
+                    else
+                        disconnectTask = _pendingDisconnectTask;
+                }
+
+                await AwaitDisconnectTaskAsync(disconnectTask)
+                    .ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -1767,6 +2151,8 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
         if (!_isDisposing.TrySet())
             return;
 
+        // Dispose is a manual shutdown: suppress automatic reconnection.
+        _manualDisconnect.Set();
         CancelAutoReconnect();
 
         if (DefaultRemotingClient == this)
@@ -1774,7 +2160,42 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
 
         _clientInstances.TryRemove(_config.UniqueClientInstanceName, out _);
 
-        await DisconnectAsync()
+        Task disconnectTask = null;
+        Task pendingConnectTask = null;
+
+        using (await _connectLock)
+        {
+            pendingConnectTask = _pendingConnectTask;
+
+            var connection = _currentConnection;
+
+            if (connection != null)
+            {
+                // A graceful dispose sends a goodbye message and ends the session
+                // on the server instead of leaving it parked for resume.
+                lock (_sessionLock)
+                    _rememberedSessionId = Guid.Empty;
+
+                disconnectTask = BeginDisconnectAsync(connection, quiet: false);
+            }
+            else
+                disconnectTask = _pendingDisconnectTask;
+        }
+
+        if (pendingConnectTask != null)
+        {
+            try
+            {
+                await pendingConnectTask
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                OnError(ex);
+            }
+        }
+
+        await AwaitDisconnectTaskAsync(disconnectTask)
             .ConfigureAwait(false);
 
         _handshakeCompletedTaskSource.TrySetCanceled();
@@ -1800,6 +2221,8 @@ public sealed class RemotingClient : IRemotingClient, IAuthenticationProvider
 
         using (await _channelLock)
         {
+            DetachDisconnectHandler();
+
             if (_channel != null)
             {
                 await _channel.DisposeAsync()
