@@ -104,7 +104,7 @@ public class ServerConfig
     public ISessionRepository SessionRepository { get; set; }
 
     /// <summary>
-    /// Gets or sets the server channel to be used for transport of messages over the wire (WebsocketServerChannel is used, if set to null).
+    /// Gets or sets the server channel to be used for transport of messages over the wire (TcpServerChannel is used, if set to null).
     /// </summary>
     [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
     public IServerChannel Channel { get; set; }

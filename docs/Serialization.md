@@ -27,6 +27,17 @@ The second serializer that is supported out of the box, is the NeoBinarySerializ
 Because classic BinaryFormatter is deprecated, NeoBinarySerializer is a replacement.
 It provides fast and reliable binary serialization.
 
+### Hyperion Serializer
+
+The Hyperion serializer is available in the separate `CoreRemoting.Serialization.Hyperion` package (wraps the [Hyperion](https://github.com/QuantConnect/Hyperion) library). It provides fast binary serialization via the `HyperionSerializerAdapter` and can be configured with a `HyperionSerializerConfig`.
+
+```csharp
+var config = new ClientConfig()
+{
+    Serializer = new HyperionSerializerAdapter()
+};
+```
+
 ### Classic BinaryFormatter
 
 The deprecated classic BinaryFormatter is available the separate CoreRemoting.Serialization.Binary Nuget package. 

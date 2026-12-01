@@ -1,9 +1,11 @@
 ## What about HTTPS?
-Currently there is no SSL/TLS implementation that works with .NET Framework 4.x and .NET Core/.NET 5+ and also running on Windows and Linux the same way. So CoreRemoting doesn't support HTTPS out of the box. Instead of encrypting on transport layer, CoreRemoting has integrated support for encryption on message layer.<br>
+The built-in channels (TCP, WebSocket and Named Pipe) don't use SSL/TLS. Instead of encrypting on transport layer, CoreRemoting has integrated support for encryption on message layer, which works the same way on .NET Framework 4.x and .NET Core/.NET 5+ on Windows and Linux.<br>
 Please see next section for details.
 
-If you cannot live without HTTPS, then you can implement custom CoreRemoting communication channels.
-Implement [IServerChannel](API-Reference.md) and [IClientChannel](API-Reference.md) to accomplish this _(Have a look at [Configuration](https://github.com/theRainbird/CoreRemoting/wiki/Configuration) to find out how you can tell CoreRemoting to use your custom channels)_.
+If you want transport-level encryption, use the **QUIC channel** (`CoreRemoting.Channels.Quic`). It runs on top of **TLS 1.3** provided by `System.Net.Quic` and requires an X.509 certificate on the server. Note that this channel targets **.NET 9.0** only.
+
+Alternatively you can implement custom CoreRemoting communication channels.
+Implement [IServerChannel](API-Reference.md) and [IClientChannel](API-Reference.md) to accomplish this _(Have a look at [Configuration](Configuration.md) to find out how you can tell CoreRemoting to use your custom channels)_.
 
 ## Message Encryption
 If message encryption is enabled _(default setting)_, the serialized messages are signed and encrypted, before sent over the network.<br>
@@ -23,49 +25,46 @@ By default a cryptographically random session key is generated per session and e
 Setting `ServerConfig.UseLegacySessionKeyDerivation` to `true` switches to legacy behavior, where the shared secret is derived directly from the session ID. This is only intended to keep older clients, that cannot negotiate a random session key, working with a newer server. Legacy derivation is less secure and should be avoided whenever possible.
 
 ## Authentication
-CoreRemoting has a built in extensible authentication system. Implement [IAuthenticationProvider](Security.md) interface to add authentication support to your CoreRemoting server. It has only one method, that takes an [Credential](https://github.com/theRainbird/CoreRemoting/wiki/API-Reference#credential) array, which contains the credentials provided by the calling client, and provides an [RemotingIdentity](https://github.com/theRainbird/CoreRemoting/wiki/API-Reference#remotingidentity) object, if authentication was successful.
+CoreRemoting has a built in extensible authentication system. Implement the `IAuthenticationProvider` interface to add authentication support to your CoreRemoting server. It has a single method that takes an `AuthenticationRequestMessage` (which carries the [Credential](API-Reference.md) array provided by the calling client) and returns an `AuthenticationResponseMessage` that contains the authentication state and, on success, the [RemotingIdentity](API-Reference.md):
+
+```C#
+Task<AuthenticationResponseMessage> Authenticate(AuthenticationRequestMessage request);
+```
+
+The response message exposes `IsAuthenticated`, `IsCompleted`, `AuthenticatedIdentity`, optional `Parameters` (for multi-phase protocols) and an optional `NegotiatedSharedKey`. Use the static helper `AuthenticationResponseMessage.Error(...)` to build a failure response.
 
 The following code shows an example implementation of [IAuthenticationProvider](Security.md) _(In a real application in most cases a database is queried in order to check credentials)_:
 ```C#
     public class SimpleAuthenticationProvider : CoreRemoting.Authentication.IAuthenticationProvider
     {
-        public bool Authenticate(Credential[] credentials, out RemotingIdentity authenticatedIdentity)
+        public Task<AuthenticationResponseMessage> Authenticate(AuthenticationRequestMessage request)
         {
-            authenticatedIdentity = null;
-            
-            if (credentials == null)
-                return false;
+            var credentials = request.Credentials;
 
-            var userName =
-                credentials
-                    .Where(c => c.Name.ToLower() == "username")
-                    .Select(c => c.Value)
-                    .FirstOrDefault();
-            
-            var password =
-                credentials
-                    .Where(c => c.Name.ToLower() == "password")
-                    .Select(c => c.Value)
-                    .FirstOrDefault();
+            if (credentials == null)
+                return Task.FromResult(AuthenticationResponseMessage.Error());
+
+            var userName = credentials.FindByName("username");
+            var password = credentials.FindByName("password");
 
             //TODO: Replace with database or LDAP query in your application
-            var isAuthenticated = 
-                userName == "admin" && 
+            var isAuthenticated =
+                userName == "admin" &&
                 password == "secret";
 
-            if (isAuthenticated)
+            if (!isAuthenticated)
+                return Task.FromResult(AuthenticationResponseMessage.Error("Invalid credentials"));
+
+            return Task.FromResult(new AuthenticationResponseMessage
             {
-                authenticatedIdentity =
-                    new RemotingIdentity()
-                    {
-                        Name = userName,
-                        IsAuthenticated = true
-                    };
-
-                return true;
-            }
-
-            return false;
+                IsAuthenticated = true,
+                IsCompleted = true,
+                AuthenticatedIdentity = new RemotingIdentity
+                {
+                    Name = userName,
+                    IsAuthenticated = true
+                }
+            });
         }
     }
 ```
@@ -86,6 +85,14 @@ The authentication provider must be set to the AuthenticationProvider property o
 
     server.Start();         
 ```
+
+### Multi-phase authentication
+The authentication protocol supports multiple rounds within a single connection. A provider that needs another round (e.g. a challenge/response) returns a response with `IsCompleted = false` and the challenge data in `Parameters`. The client's `IAuthenticator` then sends another request, and so on, until the provider returns `IsCompleted = true`.
+
+A provider can also return a `NegotiatedSharedKey` in its final response. As soon as authentication completes, both endpoints switch to that key for symmetric message encryption, replacing the session key from the handshake. This is used by the password-authenticated key-exchange providers (SRP, J-PAKE) and optionally by OIDC.
+
+On the client side the protocol is driven by the `IAuthenticator` interface (`ClientConfig.Authenticator`). For simple single-phase username/password authentication the built-in `DefaultAuthenticator` is used automatically, so no client configuration is needed. Advanced protocols plug in their own authenticator (see the SRP, J-PAKE and [OIDC](OIDC.md) packages).
+
 ### Predefined Authentication Providers
 The following predefined authentication providers are available as nuget packages:
 
@@ -104,8 +111,23 @@ Automatically detects OS _(Windows/Linux)_ and selects the proper authentication
 Credentials: **username**, **password** 
 https://www.nuget.org/packages/CoreRemoting.Authentication.GenericOsAuthProvider/
 
+**SrpAuthenticationProvider**
+Secure Remote Password (SRP) key-exchange provider. The password is never sent over the wire; instead a shared session key is negotiated and used to replace the handshake session key. Requires the matching `SrpAuthenticator` on the client (`ClientConfig.Authenticator`).
+Credentials: **username**, **password**
+https://www.nuget.org/packages/CoreRemoting.Authentication.SecureRemotePassword/
+
+**JPakeAuthenticationProvider**
+J-PAKE password-authenticated key-exchange provider (with matching `JPakeAuthenticator` for the client). Like SRP, the password is never transmitted and a fresh session key is negotiated.
+Credentials: **username**, **password**
+https://www.nuget.org/packages/CoreRemoting.Authentication.JPake/
+
+**OidcAuthenticationProvider**
+Validates OpenID Connect tokens (JWT) issued by an external identity provider such as Keycloak. The client acquires the token via the Authorization Code flow with PKCE and submits it as a credential. See [OIDC](OIDC.md) for details.
+Credential: **OIDC_TOKEN** (and **STEP_UP_CODE** for step-up)
+https://www.nuget.org/packages/CoreRemoting.Authentication.Oidc/
+
 ### Provide Client Credentials
-Client credentials must be provided as [Credential](https://github.com/theRainbird/CoreRemoting/wiki/API-Reference#credential) array to the Credentials property of the [ClientConfig](https://github.com/theRainbird/CoreRemoting/wiki/Configuration#clientconfig) object. This must be done **before** the client is connected.
+Client credentials must be provided as [Credential](API-Reference.md) array to the Credentials property of the [ClientConfig](Configuration.md#clientconfig) object. This must be done **before** the client is connected. For the simple username/password example above the built-in `DefaultAuthenticator` is used automatically. For multi-phase protocols (SRP, J-PAKE, OIDC) you must also set the matching `ClientConfig.Authenticator`.
 
 The following code shows how to provide credentials for the SimpleAuthenticationProvider example shown above:
 ```C#

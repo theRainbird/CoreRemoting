@@ -168,6 +168,27 @@ Source code of this example is also available in the repository at https://githu
 To test the hello world solution, start the server (HelloWorld.Server) and then multiple clients (HelloWorld.Client).
 Have fun.
 
+## Breaking Changes in Version 1.4
+
+### Authentication API Redesigned (breaking)
+The authentication framework was refactored to a message-based, multi-phase protocol:
+- **`IAuthenticationProvider`** now exposes `Task<AuthenticationResponseMessage> Authenticate(AuthenticationRequestMessage request)` instead of the old `bool Authenticate(Credential[] credentials, out RemotingIdentity identity)`. Custom providers must be updated.
+- A new client-side **`IAuthenticator`** interface (`ClientConfig.Authenticator`) drives the protocol. The built-in `DefaultAuthenticator` keeps simple username/password setups working unchanged.
+- Responses carry `IsCompleted`, `Parameters` and an optional `NegotiatedSharedKey` to support challenge/response and key-exchange protocols (SRP, J-PAKE, OIDC).
+
+See [Security](docs/Security.md) and [OIDC](docs/OIDC.md) for details.
+
+### Automatic Reconnect Enabled by Default (behavior change)
+Clients now automatically reconnect after an unexpected connection loss and try to resume their session and replay event subscriptions:
+- `ClientConfig.AutoReconnect` defaults to **`true`** (set to `false` to opt out).
+- `ServerConfig.AllowSessionResumeFallback` defaults to **`true`** (a refused session resume transparently continues with a new session).
+- New events: `AfterConnect`, `Reconnected` and `SubscriptionsDesyncDetected`.
+
+See [Sessions](docs/Sessions.md) for details.
+
+### New Channels & Components
+- Channels were unified onto common base classes in `CoreRemoting.Channels.Common`.
+
 ## Breaking Changes in Version 1.3
 
 ### NeoBinaryFormatter Added to Core System

@@ -8,7 +8,7 @@ This example shows how to send the culture name without passing it explicitly as
     var cultureName = CultureInfo.CurrentCulture.Name;
 
     // Put the culture name in the call context
-    CallContext.SetData("ClientCulture", clutureName);
+    CallContext.SetData("ClientCulture", cultureName);
 
     // Call a remote method
     string salutation = letterServiceProxy.GetLocalizedSalutation();
@@ -26,7 +26,7 @@ Serialization, transport and thread correlation is automatically done by CoreRem
     public string GetLocalizedSalutation()
     {
         // Get the name of the culture of the calling client from call context
-        object clientCulture = CallContext.GetData("ClientCulture")
+        object clientCulture = CallContext.GetData("ClientCulture");
         string cultureName = 
             clientCulture == null // Value may be null if client hasn't set a value
                 ? "en-US" 
@@ -37,7 +37,7 @@ Serialization, transport and thread correlation is automatically done by CoreRem
 
         // Return salutation in German if culture name starts with "de" and otherwise use English
         return 
-            cultureName.StartWith("de") 
+            cultureName.StartsWith("de") 
                 ? "Sehr geehrte Damen und Herren"
                 : "Dear Ladies and Gentlemen";
     }

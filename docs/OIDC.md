@@ -57,8 +57,7 @@ a custom redirect URI), override `RequestAuthorizationCodeAsync`.
 
 ### Wiring the authenticator
 
-`OidcAuthenticator` accepts the token acquirer directly. On the client, create a proxy only after the client
-is connected; authentication happens on the first remote call.
+`OidcAuthenticator` accepts the token acquirer directly. The OIDC login flow runs during `Connect()` / `ConnectAsync()`, before the first remote call is made.
 
 ```C#
 using CoreRemoting;
@@ -72,9 +71,9 @@ var client = new RemotingClient(new ClientConfig
     Authenticator = new OidcAuthenticator(tokenAcquirer),
 });
 
-client.Connect();
+client.Connect(); // OIDC login flow runs here, during connect
 
-// The first remote call triggers the OIDC login flow.
+// Create the proxy after connecting and call the service
 ISampleService proxy = client.CreateProxy<ISampleService>();
 proxy.SayHello();
 ```

@@ -39,7 +39,10 @@ Provides remoting functionality on the client side. This is the main entry point
 
 | Event | Description |
 |-------|-------------|
-| `AfterDisconnect` | Fires after client was disconnected |
+| `AfterConnect` | Fires after the client has connected |
+| `AfterDisconnect` | Fires after the client was disconnected |
+| `Reconnected` | Fires after an automatic reconnect. `ReconnectedEventArgs` exposes `SessionResumed`, `SessionId` and `SubscriptionsRestored`<br>_See also: [Sessions](../Sessions.md)_ |
+| `SubscriptionsDesyncDetected` | Fires when event subscriptions could not be fully restored after a reconnect (`SubscriptionDesyncEventArgs`) |
 
 #### Static Methods
 
@@ -224,8 +227,20 @@ Configuration settings for CoreRemoting client instances.
 | `Channel` | `IClientChannel` | `TcpClientChannel` | Network communication channel |
 | `ChannelConnectionName` | `string` | null | Channel connection name (e.g., pipe name for Named Pipe channel) |
 | `Credentials` | `Credential[]` | null | Authentication credentials |
-| `KeepSessionAliveInterval` | `int` | 20 | Session keep-alive interval in seconds |
+| `KeepSessionAliveInterval` | `int` | 20 | Session keep-alive interval in seconds (must be > 0 for auto-reconnect to detect a dead connection) |
 | `IsDefault` | `bool` | false | Whether this is the default client instance |
+| `SendTimeout` | `int` | 30 | Send timeout in seconds (0 = infinite) |
+| `SharedKeySize` | `int` | 256 | Shared key size for symmetric encryption in bits (128/192/256) |
+| `Authenticator` | `IAuthenticator` | `DefaultAuthenticator` | Client-side authenticator (set for multi-phase protocols: SRP, J-PAKE, OIDC) |
+| `ProxyBuilder` | `RemotingProxyBuilder` | built-in | Utility used to create remoting proxies |
+| `WaitTimeForCurrentlyProcessedMessagesOnDispose` | `int` | 500 | Milliseconds `Dispose` waits for in-flight messages (-1 = forever) |
+| `WaitTimeForGoodbyeOnDisconnect` | `int` | 10000 | Milliseconds `Disconnect` waits for the server "goodbye" (-1 = forever) |
+| `PrivateKeyBlob` | `byte[]` | null | Private key blob to resume a session after a process restart (with `ResumableSessionId`) |
+| `ResumableSessionId` | `Guid?` | null | ID of an existing server-side session to resume on connect |
+| `HkdfProvider` | `IHkdfProvider` | built-in | HKDF provider for the negotiated shared key |
+| `AutoReconnect` | `bool` | true | Automatically reconnect after unexpected connection loss<br>_See also: [Sessions](../Sessions.md)_ |
+| `ReconnectMinDelay` | `int` | 1 | Initial reconnect delay in seconds (doubles per attempt) |
+| `ReconnectMaxDelay` | `int` | 30 | Maximum reconnect delay in seconds |
 
 #### Usage Examples
 
@@ -284,6 +299,10 @@ Configuration settings for CoreRemoting server instances.
 | `InactiveSessionSweepInterval` | `int` | 60 | Session sweep interval in seconds |
 | `MaximumSessionInactivityTime` | `int` | 30 | Maximum session inactivity in minutes |
 | `IsDefault` | `bool` | false | Whether this is the default server instance |
+| `SharedKeySize` | `int` | 256 | Shared key size for symmetric encryption in bits (128/192/256) |
+| `AllowSessionResumeFallback` | `bool` | true | Allow clients to fall back to a new session when a resume is refused (strict mode throws `SessionResumeRejectedException`)<br>_See also: [Sessions](../Sessions.md)_ |
+| `WaitTimeForCurrentlyProcessedMessagesOnDispose` | `int` | -1 | Milliseconds `Dispose` waits for in-flight messages (-1 = forever) |
+| `HkdfProvider` | `IHkdfProvider` | built-in | HKDF provider for the negotiated shared key |
 
 #### Usage Examples
 

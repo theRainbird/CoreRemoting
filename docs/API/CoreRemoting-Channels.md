@@ -95,6 +95,7 @@ Interface for raw message transport components. Provides the lowest-level abstra
 |--------|------|-------------|
 | `ReceiveMessage` | `event Action<byte[]>` | Fires when a message is received |
 | `ErrorOccured` | `event Action<string, Exception>` | Fires when an error occurs |
+| `Disconnected` | `event Action` | Signals that the underlying connection has been disconnected |
 | `LastException` | `NetworkException` | Gets or sets the last exception |
 | `SendMessageAsync(byte[] rawMessage)` | `Task<bool>` | Sends a message asynchronously |
 
@@ -120,6 +121,84 @@ public class MyCustomTransport : IRawMessageTransport
 ```
 
 **Implemented by:** `TcpClientChannel`, `TcpConnection`, `WebsocketTransport`, `NamedPipeTransport`, `NullTransport`
+
+---
+
+## Channel Architecture (Common base classes)
+
+Since 1.4 the concrete channels share a common set of base classes in `CoreRemoting.Channels.Common`. When writing a new channel you normally derive from these instead of implementing the raw interfaces directly.
+
+### 🏗️ ClientChannelBase&lt;TTransport&gt;
+**Namespace:** `CoreRemoting.Channels.Common`
+
+Base class for client channels that own a transport via composition. Implements the connect/disconnect lifecycle template: open transport → start listening → send handshake → signal connection.
+
+| Member | Kind | Description |
+|--------|------|-------------|
+| `Client` | `protected IRemotingClient` | The remoting client that owns this channel |
+| `Transport` | `protected TTransport` | The owned raw message transport |
+| `RawMessageTransport` | `IRawMessageTransport` | Returns the transport |
+| `CreateTransport(IRemotingClient)` | `protected abstract` | Creates the transport (called once from `Init`, must not connect yet) |
+| `OpenTransportAsync()` | `protected abstract` | Opens the underlying connection |
+| `StartListeningAsync()` | `protected virtual` | Starts listening (no-op for event-driven transports) |
+| `SendHandshakeAsync()` | `protected virtual` | Sends the client handshake message |
+| `ConnectAsync()` / `DisconnectAsync()` / `DisposeAsync()` | lifecycle | Template methods |
+
+### 🏗️ ServerChannelBase
+**Namespace:** `CoreRemoting.Channels.Common`
+
+Base class for server channels. Provides `Init`, the `Server` reference and helpers for connection registry management.
+
+| Member | Kind | Description |
+|--------|------|-------------|
+| `Server` | `public IRemotingServer` | The hosted remoting server |
+| `RegisterConnection<T>(...)` | `protected static` | Registers a connection and auto-removes/disposes it on disconnect |
+| `DisposeConnectionsAsync(...)` | `protected static` | Disposes all given connections, ignoring errors |
+
+### 🏗️ MessageTransportBase
+**Namespace:** `CoreRemoting.Channels.Common`
+
+Base class for raw message transports. Provides the common event set (`Connected`, `Disconnected`, `ReceiveMessage`, `ErrorOccured`), last-exception tracking and a unified `SendMessageAsync` template with error handling.
+
+| Member | Kind | Description |
+|--------|------|-------------|
+| `SendCoreAsync(byte[])` | `protected abstract` | Transport-specific send |
+| `ReportError(Exception)` | `protected` | Wraps into `LastException` and fires `ErrorOccured` |
+| `IsNormalShutdown(Exception)` | `protected virtual` | Whether an exception is a normal shutdown (swallowed) |
+
+### 🏗️ ReadLoopTransportBase
+**Namespace:** `CoreRemoting.Channels.Common`
+
+Base class for transports that pump incoming messages with a dedicated read loop. Manages loop lifecycle (start/cancel/detach) with single-fire disconnect semantics guarded by an instance counter.
+
+| Member | Kind | Description |
+|--------|------|-------------|
+| `StartListening()` | `public virtual Task<Guid>` | Starts the read loop |
+| `DisconnectAsync()` | `public virtual Task` | Cancels the loop and awaits completion |
+| `ReadNextAsync(CancellationToken)` | `protected abstract Task<byte[]>` | Reads the next message (null ends the loop) |
+| `ShouldContinueReceiving` / `ShouldDeliverMessage` | `protected virtual` | Loop control hooks |
+
+### 🏗️ ServerConnectionBase
+**Namespace:** `CoreRemoting.Channels.Common`
+
+Base class for server-side connections that own a `RemotingSession` created or resumed from the client handshake.
+
+| Member | Kind | Description |
+|--------|------|-------------|
+| `RemotingServer` | `protected IRemotingServer` | The owning server |
+| `Session` | `protected RemotingSession` | The bound session |
+| `CreateRemotingSessionAsync(ClientHandshakeMessage)` | `protected` | Resumes or creates the session and wires `BeforeDispose` |
+
+### 🏗️ LengthPrefixedFrame
+**Namespace:** `CoreRemoting.Channels.Common`
+
+Static helper for the wire framing used by the channels: a 4-byte little-endian length header followed by the message body.
+
+| Member | Description |
+|--------|-------------|
+| `HeaderSize` (4) / `DefaultMaxMessageSize` (1 GiB) / `DefaultChunkSize` (64 KiB) | Framing constants |
+| `ReadFrameAsync(stream, maxMessageSize, ct)` | Reads one frame; returns `null` on clean end of stream |
+| `WriteFrameAsync(stream, message, ct, chunkSize)` | Writes one frame |
 
 ---
 
@@ -442,6 +521,47 @@ Utility class for simplified named pipe server operations.
 |--------|-------------|-------------|
 | `CreatePipe(string pipeName)` | `NamedPipeServerStream` | Creates a named pipe server stream |
 | `WaitForConnectionAsync(NamedPipeServerStream pipe)` | `Task` | Waits for client connection |
+
+---
+
+## QUIC Channel Implementation
+
+### 🏗️ QuicClientChannel / QuicServerChannel
+**Namespace:** `CoreRemoting.Channels.Quic`
+**Package:** `CoreRemoting.Channels.Quic`
+**Target framework:** .NET 9.0 only
+
+QUIC transport channels based on `System.Net.Quic`. They run on top of **TLS 1.3** and require an X.509 certificate on the server. The client channel derives from `ClientChannelBase<QuicClientTransport>`; the server channel derives from `ServerChannelBase`. The QUIC handshake carries the serialized CoreRemoting client handshake message as the first length-prefixed frame on the client stream.
+
+| Class | Description |
+|-------|-------------|
+| `QuicClientChannel` | Client channel (derives `ClientChannelBase<QuicClientTransport>`) |
+| `QuicServerChannel` | Server channel (derives `ServerChannelBase`) |
+| `QuicClientTransport` / `QuicServerConnection` | Per-connection transports |
+| `QuicTransport` | Shared QUIC stream transport logic |
+| `CertificateHelper` | Helper for loading the server certificate |
+
+#### Configuration
+
+```csharp
+// Client
+var client = new RemotingClient(new ClientConfig()
+{
+    ServerHostName = "localhost",
+    ServerPort = 9090,
+    Channel = new QuicClientChannel()
+});
+
+// Server (requires a server certificate; see CertificateHelper)
+var server = new RemotingServer(new ServerConfig()
+{
+    HostName = "localhost",
+    NetworkPort = 9090,
+    Channel = new QuicServerChannel()
+});
+```
+
+> **Note:** Because `System.Net.Quic` requires .NET 9.0, the QUIC channel project targets .NET 9.0 only (all other CoreRemoting projects stay on .NET Standard 2.0 / .NET 8.0).
 
 ---
 

@@ -80,7 +80,7 @@ public class ClientConfig
     public bool MessageEncryption { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets the client channel to be used for transport of messages over the wire (WebsocketClientChannel is used, if set to null).
+    /// Gets or sets the client channel to be used for transport of messages over the wire (TcpClientChannel is used, if set to null).
     /// </summary>
     [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
     public IClientChannel Channel { get; set; }

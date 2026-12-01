@@ -7,58 +7,28 @@ This namespace contains async synchronization primitives and threading utilities
 ### 🏗️ AsyncLock
 **Namespace:** `CoreRemoting.Threading`
 
-Async-compatible mutual exclusion lock that supports await-based locking without blocking threads.
+Awaitable mutual-exclusion lock. The lock object itself is awaited; the awaited value is an `IDisposable` handle that releases the lock when disposed (typically via `using`).
 
-#### Key Features
+> **Note:** `AsyncLock` is built on `SemaphoreSlim(1, 1)`. It is **not reentrant** (a thread cannot acquire it twice) and it does **not** support cancellation tokens or timeouts. The previously documented `LockAsync(...)` / `TryLockAsync(...)` methods no longer exist.
 
-- **Async/Await Support**: Fully compatible with async/await patterns
-- **No Thread Blocking**: Uses semaphoreSlim instead of Monitor.Enter
-- **Fairness**: FIFO ordering for waiters
-- **Cancellation Support**: Supports cancellation tokens
-- **Reentrant Support**: Same thread can acquire lock multiple times
+#### Key Members
 
-#### Key Methods
-
-| Method | Return Type | Description |
+| Member | Return Type | Description |
 |--------|-------------|-------------|
-| `LockAsync(CancellationToken cancellationToken = default)` | `IDisposable` | Acquires lock asynchronously |
-| `LockAsync(TimeSpan timeout)` | `IDisposable` | Acquires lock with timeout |
-| `TryLockAsync(CancellationToken cancellationToken = default)` | `IDisposable?` | Tries to acquire lock without waiting |
+| `await asyncLock` | `IDisposable` | Acquires the lock; dispose the returned handle to release it |
+| `Dispose()` | `void` | Releases the underlying semaphore |
 
 #### Usage Examples
 
 ```csharp
-// Basic async lock usage
 private readonly AsyncLock _lock = new();
 
 public async Task ProcessDataAsync()
 {
-    using (await _lock.LockAsync())
+    // Acquire by awaiting the lock itself; the using block releases it
+    using (await _lock)
     {
-        // Critical section - only one thread can execute at a time
-        await ProcessCriticalOperationAsync();
-    }
-}
-
-// Lock with timeout
-public async Task<bool> TryProcessDataAsync()
-{
-    using (var lockHandle = await _lock.TryLockAsync())
-    {
-        if (lockHandle != null)
-        {
-            await ProcessCriticalOperationAsync();
-            return true;
-        }
-        return false; // Couldn't acquire lock
-    }
-}
-
-// Lock with cancellation
-public async Task ProcessDataWithCancellationAsync(CancellationToken ct)
-{
-    using (await _lock.LockAsync(ct))
-    {
+        // Critical section - only one async flow can execute at a time
         await ProcessCriticalOperationAsync();
     }
 }
@@ -69,64 +39,40 @@ public async Task ProcessDataWithCancellationAsync(CancellationToken ct)
 ### 🏗️ AsyncManualResetEvent
 **Namespace:** `CoreRemoting.Threading`
 
-Async-compatible manual reset event that supports multiple awaiters and manual control.
+Awaitable counterpart of `ManualResetEvent`. Supports multiple awaiters and manual set/reset control.
 
-#### Key Features
+#### Constructors
 
-- **Async/Await Support**: Awaitable event signal
-- **Multiple Waiters**: Multiple coroutines can wait simultaneously
-- **Manual Control**: Set and Reset methods for manual control
-- **State Tracking**: Current state can be queried
+| Constructor | Description |
+|-------------|-------------|
+| `AsyncManualResetEvent(bool set = false)` | Creates the event, optionally initially set |
 
-#### Key Properties
+#### Key Members
 
-| Property | Type | Description |
-|----------|------|-------------|
+| Member | Type | Description |
+|--------|------|-------------|
 | `IsSet` | `bool` | Gets whether the event is currently set |
-
-#### Key Methods
-
-| Method | Return Type | Description |
-|--------|-------------|-------------|
+| `WaitAsync()` | `Task` | Waits for the event to be set |
 | `Set()` | `void` | Sets the event, releasing all waiters |
 | `Reset()` | `void` | Resets the event, causing future waiters to block |
-| `WaitAsync(CancellationToken cancellationToken = default)` | `Task` | Waits for the event to be set |
-| `WaitAsync(TimeSpan timeout)` | `Task<bool>` | Waits with timeout |
+
+> **Note:** `WaitAsync()` takes no parameters. There is no cancellation-token or timeout overload.
 
 #### Usage Examples
 
 ```csharp
-// Async manual reset event usage
 private readonly AsyncManualResetEvent _dataReady = new();
 
 public async Task ProduceDataAsync()
 {
-    // Produce data...
     await GenerateDataAsync();
-    
-    // Signal consumers that data is ready
-    _dataReady.Set();
+    _dataReady.Set(); // Signal consumers that data is ready
 }
 
 public async Task ConsumeDataAsync()
 {
-    // Wait for data to be ready
-    await _dataReady.WaitAsync();
-    
-    // Process data
+    await _dataReady.WaitAsync(); // Wait for data to be ready
     await ProcessDataAsync();
-    
-    // Reset for next round
-    _dataReady.Reset();
-}
-
-// Producer-consumer pattern
-public async Task RunProducerConsumerAsync()
-{
-    var producer = Task.Run(ProduceDataAsync);
-    var consumer = Task.Run(ConsumeDataAsync);
-    
-    await Task.WhenAll(producer, consumer);
 }
 ```
 
@@ -135,52 +81,41 @@ public async Task RunProducerConsumerAsync()
 ### 🏗️ AsyncCountdownEvent
 **Namespace:** `CoreRemoting.Threading`
 
-Async-compatible countdown event that signals when a specified number of operations have completed.
+Awaitable counterpart of `CountdownEvent`. Signals when the count reaches zero.
 
-#### Key Features
+#### Constructors
 
-- **Async/Await Support**: Wait for count to reach zero
-- **Signal Method**: Increment counter to add more operations
-- **Initial Count**: Set initial count in constructor
-- **Reuse**: Can be reset and reused
+| Constructor | Description |
+|-------------|-------------|
+| `AsyncCountdownEvent(long initialCount = 0)` | Creates the event with an initial count |
 
-#### Key Properties
+#### Key Members
 
-| Property | Type | Description |
-|----------|------|-------------|
-| `CurrentCount` | `int` | Gets the current count |
+| Member | Type | Description |
+|--------|------|-------------|
+| `CurrentCount` | `long` | Gets the current count (prone to race conditions; use sparingly) |
+| `WaitAsync()` | `Task` | Waits for the count to reach zero |
+| `AddCount(long addCount = 1)` | `void` | Increases the count |
+| `Signal(long signalCount = 1)` | `void` | Decreases the count |
 
-#### Key Methods
-
-| Method | Return Type | Description |
-|--------|-------------|-------------|
-| `Signal()` | `void` | Decrements the count by one |
-| `AddCount(int count)` | `void` | Increments the count |
-| `Reset(int count)` | `void` | Resets to specified count |
-| `WaitAsync(CancellationToken cancellationToken = default)` | `Task` | Waits for count to reach zero |
+> **Note:** There is no `Reset(int)` method. Use `AddCount` / `Signal` to adjust the count. `WaitAsync()` takes no parameters.
 
 #### Usage Examples
 
 ```csharp
-// Parallel processing with completion signaling
-private readonly AsyncCountdownEvent _completionEvent = new(3);
+private readonly AsyncCountdownEvent _completion = new(3);
 
 public async Task ProcessInParallelAsync()
 {
-    // Start 3 parallel operations
     var tasks = new[]
     {
         ProcessItemAsync(1),
         ProcessItemAsync(2),
         ProcessItemAsync(3)
     };
-    
-    // Wait for all to signal completion
-    var completionTask = _completionEvent.WaitAsync();
-    
-    // Continue processing
-    await Task.WhenAll(tasks.Concat(new[] { completionTask }));
-    
+
+    await Task.WhenAll(tasks);
+    await _completion.WaitAsync(); // Returns once all three signalled
     Console.WriteLine("All parallel operations completed");
 }
 
@@ -192,8 +127,7 @@ private async Task ProcessItemAsync(int item)
     }
     finally
     {
-        // Signal completion of this item
-        _completionEvent.Signal();
+        _completion.Signal();
     }
 }
 ```
@@ -203,64 +137,41 @@ private async Task ProcessItemAsync(int item)
 ### 🏗️ AsyncReaderWriterLock
 **Namespace:** `CoreRemoting.Threading`
 
-Async-compatible reader-writer lock that allows multiple readers or exclusive writer access.
+Simple async reader/writer lock. Allows multiple concurrent readers or an exclusive writer. Based on Michel Raynal's two-mutex + counter scheme.
 
-#### Key Features
+> **Note:** The lock is entered either via the explicit `EnterReadLock`/`ExitReadLock` / `EnterWriteLock`/`ExitWriteLock` method pairs, or via the awaitable `Read` / `Write` properties that return an `IAsyncDisposable`. There are no `*Async`-suffixed methods, no `TryEnter` variants and no lock-upgrade support.
 
-- **Multiple Readers**: Many concurrent read operations
-- **Exclusive Writers**: Single writer with exclusive access
-- **Async Support**: All operations support await
-- **Upgrade Capability**: Readers can upgrade to writers
-- **Fairness**: Balanced scheduling between readers and writers
+#### Key Members
 
-#### Key Methods
-
-| Method | Return Type | Description |
+| Member | Return Type | Description |
 |--------|-------------|-------------|
-| `EnterReadLockAsync(CancellationToken cancellationToken = default)` | `IDisposable` | Acquires read lock |
-| `EnterWriteLockAsync(CancellationToken cancellationToken = default)` | `IDisposable` | Acquires write lock |
-| `TryEnterReadLockAsync()` | `IDisposable?` | Tries to acquire read lock without waiting |
-| `TryEnterWriteLockAsync()` | `IDisposable?` | Tries to acquire write lock without waiting |
-| `UpgradeToWriteLockAsync()` | `IDisposable` | Upgrades read lock to write lock |
+| `EnterReadLock()` | `Task` | Enters the lock in read mode |
+| `ExitReadLock()` | `Task` | Exits read mode (decrements the reader count) |
+| `EnterWriteLock()` | `Task` | Enters the lock in write mode |
+| `ExitWriteLock()` | `Task` | Exits write mode |
+| `Read` | awaitable `IAsyncDisposable` | `using (await rwlock.Read)` — scoped read lock |
+| `Write` | awaitable `IAsyncDisposable` | `using (await rwlock.Write)` — scoped write lock |
+| `Dispose()` | `void` | Releases the underlying locks |
 
 #### Usage Examples
 
 ```csharp
-// Reader-writer lock usage
 private readonly AsyncReaderWriterLock _cacheLock = new();
 private readonly Dictionary<string, string> _cache = new();
 
 public async Task<string> GetValueAsync(string key)
 {
-    using (await _cacheLock.EnterReadLockAsync())
+    using (await _cacheLock.Read) // Multiple readers allowed
     {
-        // Multiple readers can access cache simultaneously
         return _cache.TryGetValue(key, out var value) ? value : null;
     }
 }
 
 public async Task SetValueAsync(string key, string value)
 {
-    using (await _cacheLock.EnterWriteLockAsync())
+    using (await _cacheLock.Write) // Exclusive access
     {
-        // Exclusive access for cache modification
         _cache[key] = value;
-    }
-}
-
-// Read-modify-write pattern
-public async Task UpdateValueAsync(string key, Func<string, string> updater)
-{
-    // Acquire read lock first
-    using (var readLock = await _cacheLock.EnterReadLockAsync())
-    {
-        var currentValue = _cache.TryGetValue(key, out var val) ? val : null;
-        
-        // Upgrade to write lock
-        using (await _cacheLock.UpgradeToWriteLockAsync())
-        {
-            _cache[key] = updater(currentValue);
-        }
     }
 }
 ```
@@ -270,53 +181,70 @@ public async Task UpdateValueAsync(string key, Func<string, string> updater)
 ### 🏗️ AsyncCounter
 **Namespace:** `CoreRemoting.Threading`
 
-Thread-safe async counter that supports atomic operations and waiting for specific values.
+Thread-safe counter that can be awaited until it reaches a given value.
 
-#### Key Features
+#### Key Members
 
-- **Atomic Operations**: Thread-safe increment/decrement
-- **Value Waiting**: Wait for counter to reach specific values
-- **Current Value**: Thread-safe access to current count
-- **Flexible Operations**: Add, subtract, set operations
-
-#### Key Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Value` | `long` | Current counter value |
-
-#### Key Methods
-
-| Method | Return Type | Description |
+| Member | Return Type | Description |
 |--------|-------------|-------------|
-| `Increment()` | `long` | Increments counter and returns new value |
-| `Decrement()` | `long` | Decrements counter and returns new value |
-| `Add(long amount)` | `long` | Adds amount and returns new value |
-| `WaitForValueAsync(long targetValue, CancellationToken cancellationToken = default)` | `Task` | Waits for counter to reach target value |
+| `Value` | `int` | Gets the current counter value |
+| `Increment()` | `AsyncCounter` | Increments the counter (returns `this` for fluent chaining) |
+| `WaitForValue(int value)` | `Task<int>` | Awaits until the counter reaches the specified value |
+| `this[int value]` | `Task<int>` | Indexer shorthand for `WaitForValue` |
+| `operator ++` | `AsyncCounter` | `counter++` increments the counter |
+
+> **Note:** `Increment()` returns the counter (not a `long`), and there is no `Decrement`, `Add` or `SetValue` method.
 
 #### Usage Examples
 
 ```csharp
-// Async counter for rate limiting
-private readonly AsyncCounter _requestCounter = new();
+private readonly AsyncCounter _counter = new();
 
-public async Task ProcessRequestAsync()
+public async Task RunAsync()
 {
-    // Check rate limit (max 100 requests per minute)
-    if (_requestCounter.Value >= 100)
-    {
-        await _requestCounter.WaitForValueAsync(100, 
-            CancellationToken.CreateLinkedTokenSource(
-                new[] { ct, new CancellationTokenSource(TimeSpan.FromMinutes(1)).Token }).Token);
-    }
-    
-    await _requestCounter.Increment();
-    
-    // Process request
-    await HandleRequestAsync();
-    
-    // Reset counter every minute
-    _ = Task.Delay(TimeSpan.FromMinutes(1)).ContinueWith(_ => _requestCounter.SetValue(0));
+    // Wait until the counter reaches 3
+    await _counter.WaitForValue(3);
+
+    // Or via the indexer
+    await _counter[5];
+
+    // Increment (also usable as counter++ )
+    _counter.Increment();
+}
+```
+
+---
+
+### 🏗️ AtomicBool
+**Namespace:** `CoreRemoting.Threading`
+
+Thread-safe boolean flag using acquire/release semantics.
+
+> **Note:** This is a mutable **struct**. Always use it as a field; never copy it into a local variable, because operations on a copy won't affect the original.
+
+#### Key Members
+
+| Member | Return Type | Description |
+|--------|-------------|-------------|
+| `Value` | `bool` | Gets whether the flag is set |
+| `Set()` | `void` | Sets the flag to `true` |
+| `Set(bool value)` | `void` | Sets the flag to the given value |
+| `TrySet()` | `bool` | Sets to `true`; returns `true` if it was `false` before |
+| `Reset()` | `void` | Sets the flag to `false` |
+| `TryReset()` | `bool` | Sets to `false`; returns `true` if it was `true` before |
+
+#### Usage Examples
+
+```csharp
+private AtomicBool _started;
+
+public void StartOnce()
+{
+    // Only the first caller proceeds
+    if (!_started.TrySet())
+        return;
+
+    DoStart();
 }
 ```
 
@@ -327,39 +255,51 @@ public async Task ProcessRequestAsync()
 ### 🔄 IThreadPool
 **Namespace:** `CoreRemoting.Threading`
 
-Interface for thread pool implementations that provide controlled task execution.
+Simple thread-pool abstraction. Extends `IDisposable`.
 
-#### Key Methods
+#### Key Members
 
-| Method | Return Type | Description |
+| Member | Return Type | Description |
 |--------|-------------|-------------|
-| `QueueUserWorkItem(Action callback)` | `void` | Queues work item for execution |
-| `QueueUserWorkItem<T>(Action<T> callback, T state)` | `void` | Queues work item with state |
-| `GetAvailableThreads()` | `int` | Gets available thread count |
-| `GetMaxThreads()` | `int` | Gets maximum thread count |
+| `QueueUserWorkItem(WaitCallback work, object obj)` | `void` | Queues a callback with state for execution |
 
-#### Usage Examples
+#### Implementations
 
-```csharp
-// Custom thread pool implementation
-public class MyThreadPool : IThreadPool
-{
-    private readonly SemaphoreSlim _semaphore;
-    private readonly BlockingCollection<Action> _workQueue;
-    
-    public void QueueUserWorkItem(Action callback)
-    {
-        _workQueue.Add(callback);
-    }
-    
-    public void QueueUserWorkItem<T>(Action<T> callback, T state)
-    {
-        _workQueue.Add(() => callback(state));
-    }
-    
-    // Implement other methods...
-}
-```
+| Class | Description |
+|-------|-------------|
+| `ClrThreadPool` | Thin wrapper over the built-in CLR `ThreadPool` (sealed) |
+| `SimpleLockThreadPool` | Custom fixed-concurrency pool with a lock-based work queue (sealed) |
+
+### 🏗️ ClrThreadPool
+**Namespace:** `CoreRemoting.Threading`
+
+Sealed `IThreadPool` implementation that delegates to `System.Threading.ThreadPool.QueueUserWorkItem`.
+
+### 🏗️ SimpleLockThreadPool
+**Namespace:** `CoreRemoting.Threading`
+
+Sealed thread pool with a simple lock-based work queue (based on Joe Duffy's custom thread pool series). Runs a fixed number of worker threads.
+
+#### Constructors
+
+| Constructor | Description |
+|-------------|-------------|
+| `SimpleLockThreadPool()` | Processor-count concurrency, execution context flowed |
+| `SimpleLockThreadPool(int concurrencyLevel)` | Fixed concurrency level |
+| `SimpleLockThreadPool(int concurrencyLevel, int limit)` | Fixed concurrency with a queue high-watermark |
+| `SimpleLockThreadPool(bool flowExecutionContext)` | Default concurrency, configurable context flowing |
+| `SimpleLockThreadPool(int concurrencyLevel, bool flowExecutionContext, int limit = 0)` | Full control |
+
+#### Key Members
+
+| Member | Type | Description |
+|--------|------|-------------|
+| `WorkerThreadName` | `string` | Name assigned to worker threads (no effect once started) |
+| `DisposalTimeoutMs` | `int` | Timeout waiting for worker threads to finish on dispose (default 5000) |
+| `QueueUserWorkItem(WaitCallback work, object obj)` | `void` | Queues a work item |
+| `Stop()` | `void` | Stops dispatching and clears the queue (does not wait for threads) |
+| `Dispose()` | `void` | Stops and joins the worker threads |
+
 ---
 
 ## See Also
