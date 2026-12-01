@@ -133,10 +133,10 @@ partial class NeoBinarySerializer
 		writer.Write(flags);
 
 		// Serialize non-default values
-		if ((flags & (1 << 0)) != 0) writer.Write(dataTable.Namespace ?? string.Empty);
-		if ((flags & (1 << 1)) != 0) writer.Write(dataTable.Prefix ?? string.Empty);
+		if ((flags & (1 << 0)) != 0) writer.Write(dataTable.Namespace);
+		if ((flags & (1 << 1)) != 0) writer.Write(dataTable.Prefix);
 		if ((flags & (1 << 2)) != 0) writer.Write(dataTable.CaseSensitive);
-		if ((flags & (1 << 3)) != 0) writer.Write(dataTable.Locale != null ? dataTable.Locale.Name : string.Empty);
+		if ((flags & (1 << 3)) != 0) writer.Write(dataTable.Locale.Name);
 
 		// Serialize Columns
 		writer.Write(dataTable.Columns.Count);
