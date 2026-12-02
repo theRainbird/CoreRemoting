@@ -164,7 +164,7 @@ public abstract class DependencyInjectionContainerBase : IDependencyInjectionCon
             serviceName = serviceInterfaceType.FullName;
         
         if (serviceName == null)
-            throw new RemotingException($"Unable to register service for interface type' {serviceInterfaceType}'.");
+            throw new RemotingException($"Unable to register service for interface type '{serviceInterfaceType}'.");
 
         if (_serviceNameRegistry.ContainsKey(serviceName))
             return;
@@ -205,7 +205,7 @@ public abstract class DependencyInjectionContainerBase : IDependencyInjectionCon
             serviceName = serviceInterfaceType.FullName;
         
         if (serviceName == null)
-            throw new RemotingException($"Unable to register service for interface type' {serviceInterfaceType}'.");
+            throw new RemotingException($"Unable to register service for interface type '{serviceInterfaceType}'.");
 
         if (_serviceNameRegistry.ContainsKey(serviceName))
             return;
