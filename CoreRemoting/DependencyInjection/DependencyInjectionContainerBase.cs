@@ -162,8 +162,11 @@ public abstract class DependencyInjectionContainerBase : IDependencyInjectionCon
 
         if (string.IsNullOrWhiteSpace(serviceName))
             serviceName = serviceInterfaceType.FullName;
+        
+        if (serviceName == null)
+            throw new RemotingException($"Unable to register service for interface type' {serviceInterfaceType}'.");
 
-        if (_serviceNameRegistry.ContainsKey(serviceName!))
+        if (_serviceNameRegistry.ContainsKey(serviceName))
             return;
 
         _serviceNameRegistry.TryAdd(
@@ -200,8 +203,11 @@ public abstract class DependencyInjectionContainerBase : IDependencyInjectionCon
 
         if (string.IsNullOrWhiteSpace(serviceName))
             serviceName = serviceInterfaceType.FullName;
+        
+        if (serviceName == null)
+            throw new RemotingException($"Unable to register service for interface type' {serviceInterfaceType}'.");
 
-        if (_serviceNameRegistry.ContainsKey(serviceName!))
+        if (_serviceNameRegistry.ContainsKey(serviceName))
             return;
 
         _serviceNameRegistry.TryAdd(
