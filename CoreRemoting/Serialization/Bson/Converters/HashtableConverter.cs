@@ -106,7 +106,7 @@ namespace CoreRemoting.Serialization.Bson.Converters
             var path = writer.Path;
             if (ObjectTypeSlotContext.InObjectSlot || (!string.IsNullOrEmpty(path) && path.Contains("].") && !path.EndsWith(".V", StringComparison.Ordinal)))
             {
-                var hashtableTypeName = GetTypeNameCached(value?.GetType() ?? typeof(Hashtable));
+                var hashtableTypeName = GetTypeNameCached(value.GetType());
                 writer.WritePropertyName("$type");
                 writer.WriteValue(hashtableTypeName);
             }
