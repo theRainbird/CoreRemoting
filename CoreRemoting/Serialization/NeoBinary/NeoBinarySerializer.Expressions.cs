@@ -41,9 +41,13 @@ partial class NeoBinarySerializer
 
 			case ExpressionType.MemberAccess:
 				var memberExpr = (MemberExpression)expression;
-				writer.Write(memberExpr.Member.Name);
-				writer.Write(memberExpr.Member.MemberType.ToString());
-				SerializeExpression(memberExpr.Expression, writer, serializedObjects, objectMap);
+				if (memberExpr.Member != null)
+				{
+					writer.Write(memberExpr.Member.Name);
+					writer.Write(memberExpr.Member.MemberType.ToString());
+					SerializeExpression(memberExpr.Expression, writer, serializedObjects, objectMap);
+				}
+
 				break;
 
 			case ExpressionType.Call:
