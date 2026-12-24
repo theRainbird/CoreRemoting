@@ -1,7 +1,7 @@
-﻿namespace CoreRemoting.RemoteDelegates;
+﻿namespace CoreRemoting.RemoteDelegates.EventFilters;
 
 /// <summary>
-/// Interface for server-side event filtering.
+/// Interface for event filtering.
 /// </summary>
 public interface IEventFilter
 {
@@ -13,10 +13,4 @@ public interface IEventFilter
     ///   <c>true</c> if invocation is allowed; otherwise, <c>false</c>.
     /// </returns>
     bool AllowInvocation(params object[] parameters);
-
-    /// <summary>
-    /// Determines whether this filter contains nested event filter of the given type.
-    /// </summary>
-    /// <typeparam name="TEventFilter">Event filter type.</typeparam>
-    bool Contains<TEventFilter>() where TEventFilter : IEventFilter;
 }

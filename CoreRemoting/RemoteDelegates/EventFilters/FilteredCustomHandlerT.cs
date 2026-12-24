@@ -1,128 +1,144 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Text;
-using System.Reflection;
-using System.Reflection.Emit;
+using System.Linq.Expressions;
 
-namespace CoreRemoting.RemoteDelegates;
+namespace CoreRemoting.RemoteDelegates.EventFilters;
 
 /// <summary>
 /// Represents filtered event handler of a custom delegate type.
 /// </summary>
 /// <typeparam name="TDelegate">The type of the event handler delegate.</typeparam>
-internal class FilteredCustomHandler<TDelegate> : IFilteredEventHandler where TDelegate : class
+internal class FilteredCustomHandler<TDelegate> : IFilteredEventHandler where TDelegate : Delegate
 {
-	/// <summary>
-	/// Initializes a new instance of the <see cref="FilteredCustomHandler&lt;TDelegate&gt;"/> class.
-	/// </summary>
-	/// <param name="eventHandler">The event handler.</param>
-	/// <param name="eventFilter">The event filter.</param>
-	/// <param name="filterLocally">Whether the filter should also work when used locally.</param>
-	public FilteredCustomHandler(TDelegate eventHandler, IEventFilter eventFilter, bool filterLocally)
-	{
-		if (!(eventHandler is Delegate))
-		{
-			throw new ArgumentOutOfRangeException("eventHandler");
-		}
+    /// <summary>
+    /// Initializes a new instance of the FilteredCustomHandler class.
+    /// </summary>
+    /// <param name="eventHandler">The event handler.</param>
+    /// <param name="eventFilter">The event filter.</param>
+    /// <param name="filterLocally">Whether the filter should also work when used locally.</param>
+    public FilteredCustomHandler(TDelegate eventHandler, IEventFilter eventFilter, bool filterLocally)
+    {
+        ExtractSourceHandler(eventHandler, out eventHandler, out var sourceFilter);
 
-		IEventFilter sourceFilter;
-		ExtractSourceHandler(eventHandler, out eventHandler, out sourceFilter);
+        EventHandler = eventHandler;
+        EventFilter = eventFilter.Combine(sourceFilter);
+        FilterLocally = filterLocally;
+        TypedInvoke = BuildTypedInvoke();
+    }
 
-		EventHandler = eventHandler;
-		EventFilter = eventFilter.Combine(sourceFilter);
+    private void ExtractSourceHandler(TDelegate eventHandler, out TDelegate sourceHandler, out IEventFilter sourceFilter)
+    {
+        sourceHandler = eventHandler;
+        sourceFilter = default;
 
-		// create strong-typed invoke method
-		TypedInvoke = DynamicWireFactory.BuildInstanceDelegate<TDelegate>(InvokeMethodInfo, this);
-		FilterLocally = filterLocally;
-	}
+        while (sourceHandler.Target is IFilteredEventHandler)
+        {
+            var filtered = sourceHandler.Target as IFilteredEventHandler;
+            sourceHandler = filtered.EventHandler as TDelegate;
+            sourceFilter = filtered.EventFilter.Combine(sourceFilter);
+        }
+    }
 
-	private void ExtractSourceHandler(TDelegate eventHandler, out TDelegate sourceHandler, out IEventFilter sourceFilter)
-	{
-		sourceHandler = eventHandler;
-		sourceFilter = default(IEventFilter);
-		var sourceDelegate = (Delegate)(object)sourceHandler;
+    // builds a strongly-typed delegate of type TDelegate that performs the filter check
+    // and calls the inner event handler directly, without dynamic invocation
+    private TDelegate BuildTypedInvoke()
+    {
+        var delegateType = typeof(TDelegate);
+        var invokeMethod = delegateType.GetMethod("Invoke");
+        if (invokeMethod == null)
+        {
+            throw new InvalidOperationException($"type '{delegateType.Name}' is not a delegate");
+        }
 
-		while (sourceDelegate.Target is IFilteredEventHandler)
-		{
-			var filtered = sourceDelegate.Target as IFilteredEventHandler;
-			sourceHandler = filtered.EventHandler as TDelegate;
-			sourceFilter = filtered.EventFilter.Combine(sourceFilter);
-			sourceDelegate = (Delegate)(object)sourceHandler;
-		}
-	}
+        var parameters = invokeMethod.GetParameters();
+        var returnType = invokeMethod.ReturnType;
 
-	/// <summary>
-	/// Untyped Invoke() method.
-	/// </summary>
-	private object Invoke(params object[] args)
-	{
-		if (FilterLocally)
-		{
-			// filter event at the client-side, if invoked locally
-			if (EventFilter != null && !EventFilter.AllowInvocation(args))
-			{
-				return null;
-			}
-		}
+        var paramExprs = parameters
+            .Select(p => Expression.Parameter(p.ParameterType, p.Name))
+            .ToArray();
 
-		// invoke client handler
-		var eventHandler = (this as IFilteredEventHandler).EventHandler;
-		if (eventHandler != null)
-		{
-			return eventHandler.DynamicInvoke(args);
-		}
+        var self = Expression.Constant(this);
 
-		return null;
-	}
+        var filterLocallyProp = Expression.Property(self, nameof(FilterLocally));
+        var eventFilterProp = Expression.Property(self, nameof(EventFilter));
 
-	/// <summary>
-	/// Strong-typed Invoke() method, built dynamically.
-	/// Calls the untyped Invoke() method to do the real job.
-	/// </summary>
-	private TDelegate TypedInvoke { get; set; }
+        // new object[] { (object)p0, (object)p1, ... }
+        var argsArray = Expression.NewArrayInit(
+            typeof(object),
+            paramExprs.Select(p => (Expression)Expression.Convert(p, typeof(object))));
 
-	/// <summary>
-	/// MethodInfo for the private Invoke(args) method.
-	/// </summary>
-	private static MethodInfo InvokeMethodInfo = typeof(FilteredCustomHandler<TDelegate>).GetMethod("Invoke",
-		BindingFlags.Instance | BindingFlags.NonPublic, null, new[] { typeof(object[]) }, null);
+        var allowMethod = typeof(IEventFilter).GetMethod(nameof(IEventFilter.AllowInvocation));
+        var allowCall = Expression.Call(eventFilterProp, allowMethod, argsArray);
 
-	/// <summary>
-	/// Gets the event handler.
-	/// </summary>
-	public TDelegate EventHandler { get; private set; }
+        var filterNullCheck = Expression.Equal(
+            eventFilterProp, Expression.Constant(null, typeof(IEventFilter)));
 
-	/// <summary>
-	/// Gets the event filter.
-	/// </summary>
-	public IEventFilter EventFilter { get; private set; }
+        // shouldInvoke = !FilterLocally || EventFilter == null || EventFilter.AllowInvocation(args)
+        // the args array is only created when the filter is actually checked
+        var shouldInvoke = Expression.OrElse(
+            Expression.Not(filterLocallyProp),
+            Expression.OrElse(filterNullCheck, allowCall));
 
-	/// <summary>
-	/// Performs an implicit conversion from <see cref="FilteredCustomHandler&lt;TEventFilter&gt;"/>
-	/// to <see cref="System.EventHandler"/>.
-	/// </summary>
-	/// <param name="filteredEventHandler">The filtered event handler.</param>
-	/// <returns>
-	/// The result of the conversion.
-	/// </returns>
-	public static implicit operator TDelegate(FilteredCustomHandler<TDelegate> filteredEventHandler)
-	{
-		return filteredEventHandler.TypedInvoke;
-	}
+        var handlerProp = Expression.Property(self, nameof(EventHandler));
 
-	/// <summary>
-	/// Gets or sets a value indicating whether this event filter should also work locally.
-	/// </summary>
-	public bool FilterLocally { get; set; }
+        var handlerNullCheck = Expression.NotEqual(
+            handlerProp, Expression.Constant(null, delegateType));
 
-	Delegate IFilteredEventHandler.EventHandler
-	{
-		get { return (Delegate)(object)EventHandler; }
-	}
+        var shouldCall = Expression.AndAlso(shouldInvoke, handlerNullCheck);
 
-	IEventFilter IFilteredEventHandler.EventFilter
-	{
-		get { return EventFilter; }
-	}
+        // direct typed call: EventHandler(p0, p1, ...)
+        var handlerCall = Expression.Call(handlerProp, invokeMethod, paramExprs);
+
+        Expression body;
+        if (returnType == typeof(void))
+        {
+            body = Expression.IfThen(shouldCall, handlerCall);
+        }
+        else
+        {
+            var resultVar = Expression.Variable(returnType, "result");
+            body = Expression.Block(
+                new[] { resultVar },
+                Expression.IfThen(shouldCall, Expression.Assign(resultVar, handlerCall)),
+                resultVar);
+        }
+
+        return Expression.Lambda<TDelegate>(body, paramExprs).Compile();
+    }
+
+    /// <summary>
+    /// Gets the event handler.
+    /// </summary>
+    public TDelegate EventHandler { get; }
+
+    /// <summary>
+    /// Gets the event filter.
+    /// </summary>
+    public IEventFilter EventFilter { get; }
+
+    /// <summary>
+    /// Gets a strongly-typed delegate that performs the filtering and calls the inner event handler.
+    /// </summary>
+    private TDelegate TypedInvoke { get; }
+
+    /// <summary>
+    /// Performs an implicit conversion from FilteredCustomHandler to TDelegate.
+    /// </summary>
+    /// <param name="filteredEventHandler">The filtered event handler.</param>
+    /// <returns>
+    /// The result of the conversion.
+    /// </returns>
+    public static implicit operator TDelegate(FilteredCustomHandler<TDelegate> filteredEventHandler)
+    {
+        return filteredEventHandler.TypedInvoke;
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether this event filter should also work locally.
+    /// </summary>
+    public bool FilterLocally { get; set; }
+
+    Delegate IFilteredEventHandler.EventHandler => EventHandler;
+
+    IEventFilter IFilteredEventHandler.EventFilter => EventFilter;
 }

@@ -73,8 +73,4 @@
       <Protobuf Include="**/*.proto" />
     </ItemGroup>
 
-    <ItemGroup>
-      <Compile Remove="RemoteDelegates\EventFilters\FilteredCustomHandlerT.cs" />
-    </ItemGroup>
-
 </Project>

@@ -1,6 +1,6 @@
 ﻿using System;
 
-namespace CoreRemoting.RemoteDelegates;
+namespace CoreRemoting.RemoteDelegates.EventFilters;
 
 /// <summary>
 /// Represents filtered event handler of type System.EventHandler.
@@ -8,15 +8,14 @@ namespace CoreRemoting.RemoteDelegates;
 internal class FilteredSystemEventHandler : IFilteredEventHandler
 {
     /// <summary>
-    /// Initializes a new instance of the <see cref="FilteredSystemEventHandler"/> class.
+    /// Initializes a new instance of the FilteredSystemEventHandler class.
     /// </summary>
     /// <param name="eventHandler">The event handler.</param>
     /// <param name="eventFilter">The event filter.</param>
     /// <param name="filterLocally">Whether the filter should also work when used locally.</param>
     public FilteredSystemEventHandler(EventHandler eventHandler, IEventFilter eventFilter, bool filterLocally)
     {
-        IEventFilter sourceFilter;
-        ExtractSourceHandler(eventHandler, out eventHandler, out sourceFilter);
+        ExtractSourceHandler(eventHandler, out eventHandler, out var sourceFilter);
 
         EventHandler = eventHandler;
         EventFilter = eventFilter.Combine(sourceFilter);
@@ -26,7 +25,7 @@ internal class FilteredSystemEventHandler : IFilteredEventHandler
     private void ExtractSourceHandler(EventHandler eventHandler, out EventHandler sourceHandler, out IEventFilter sourceFilter)
     {
         sourceHandler = eventHandler;
-        sourceFilter = default(IEventFilter);
+        sourceFilter = default;
 
         while (sourceHandler.Target is IFilteredEventHandler)
         {
@@ -60,16 +59,15 @@ internal class FilteredSystemEventHandler : IFilteredEventHandler
     /// <summary>
     /// Gets the event handler.
     /// </summary>
-    public EventHandler EventHandler { get; private set; }
+    public EventHandler EventHandler { get; }
 
     /// <summary>
     /// Gets the event filter.
     /// </summary>
-    public IEventFilter EventFilter { get; private set; }
+    public IEventFilter EventFilter { get; }
 
     /// <summary>
-    /// Performs an implicit conversion from <see cref="FilteredSystemEventHandler"/>
-    /// to <see cref="System.EventHandler"/>.
+    /// Performs an implicit conversion from FilteredSystemEventHandler to System.EventHandler.
     /// </summary>
     /// <param name="filteredEventHandler">The filtered event handler.</param>
     /// <returns>
@@ -85,13 +83,7 @@ internal class FilteredSystemEventHandler : IFilteredEventHandler
     /// </summary>
     public bool FilterLocally { get; set; }
 
-    Delegate IFilteredEventHandler.EventHandler
-    {
-        get { return EventHandler; }
-    }
+    Delegate IFilteredEventHandler.EventHandler => EventHandler;
 
-    IEventFilter IFilteredEventHandler.EventFilter
-    {
-        get { return EventFilter; }
-    }
+    IEventFilter IFilteredEventHandler.EventFilter => EventFilter;
 }

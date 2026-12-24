@@ -1,8 +1,8 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.Serialization;
 
-namespace CoreRemoting.RemoteDelegates;
+namespace CoreRemoting.RemoteDelegates.EventFilters;
 
 /// <summary>
 /// Helper class for event filters.
@@ -21,50 +21,38 @@ public static class EventFilter
             return first;
         }
 
-        var filters = Enumerable.Repeat(first, 1).Concat(others).Where(f => f != null).ToArray();
-        if (filters.Length == 1)
+        var sources = Enumerable
+            .Repeat(first, 1)
+            .Concat(others)
+            .Where(f => f != null);
+
+        // flatten nested combined filters so the resulting list is always flat
+        var flattened = new List<IEventFilter>();
+        foreach (var filter in sources)
         {
-            return filters.First();
-        }
-
-        return new CombinedEventFilter(filters);
-    }
-
-    /// <summary>
-    /// Combines several event filters into one.
-    /// </summary>
-    [DataContract]
-    [Serializable]
-    public class CombinedEventFilter : IEventFilter
-    {
-        public CombinedEventFilter(params IEventFilter[] filters)
-        {
-            EventFilters = filters ?? [];
-        }
-
-        /// <summary>
-        /// Gets or sets event filters.
-        /// </summary>
-        [DataMember]
-        public IEventFilter[] EventFilters { get; set; }
-
-        /// <inheritdoc/>
-        public bool AllowInvocation(params object[] parameters)
-        {
-            foreach (var filter in EventFilters ?? [])
+            if (filter is CombinedEventFilter combined)
             {
-                if (!filter.AllowInvocation(parameters))
+                if (combined.EventFilters != null)
                 {
-                    return false;
+                    flattened.AddRange(combined.EventFilters);
                 }
             }
-
-            return true;
+            else
+            {
+                flattened.Add(filter);
+            }
         }
 
-        public bool Contains<TEventFilter>() where TEventFilter : IEventFilter
+        if (flattened.Count == 0)
         {
-            return EventFilters.Any(ef => ef.Contains<TEventFilter>());
+            return null;
         }
+
+        if (flattened.Count == 1)
+        {
+            return flattened[0];
+        }
+
+        return new CombinedEventFilter(flattened.ToArray());
     }
 }

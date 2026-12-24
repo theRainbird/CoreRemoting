@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Runtime.Serialization;
 
-namespace CoreRemoting.RemoteDelegates;
+namespace CoreRemoting.RemoteDelegates.EventFilters;
 
 /// <summary>
 /// Base class for strong-typed event filters.
@@ -18,13 +18,17 @@ public abstract class EventFilterBase<TEventArgs> : IEventFilter where TEventArg
     /// <returns>
     ///   <c>true</c> if invocation is allowed; otherwise, <c>false</c>.
     /// </returns>
-    public bool AllowInvocation(object[] parameters)
+    public bool AllowInvocation(params object[] parameters)
     {
         if (parameters == null)
+        {
             throw new ArgumentNullException(nameof(parameters));
+        }
 
         if (parameters.Length != 2)
-            throw new InvalidOperationException("Event handler should have 2 parameters: object and EventArgs.");
+        {
+            throw new InvalidOperationException("event handler should have 2 parameters: object and EventArgs");
+        }
 
         var sender = parameters[0];
         var originalArgs = parameters[1] as TEventArgs;
@@ -59,15 +63,5 @@ public abstract class EventFilterBase<TEventArgs> : IEventFilter where TEventArg
     protected virtual bool AllowInvocation(object sender, TEventArgs originalArgs, out TEventArgs modifiedArgs)
     {
         return AllowInvocation(sender, modifiedArgs = originalArgs);
-    }
-
-    /// <summary>
-    /// Determines whether this filter contains nested event filter of the given type.
-    /// </summary>
-    /// <typeparam name="TEventFilter">Event filter type.</typeparam>
-    /// <returns></returns>
-    public bool Contains<TEventFilter>() where TEventFilter : IEventFilter
-    {
-        return this is TEventFilter;
     }
 }
