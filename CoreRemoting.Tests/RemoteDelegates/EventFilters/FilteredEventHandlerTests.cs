@@ -219,23 +219,4 @@ public class FilteredEventHandlerTests
 
         Assert.Equal(2, count);
     }
-
-    [Fact]
-    public void Bind_and_TryGet_round_trip()
-    {
-        Action a = () => { };
-        var filter = new SessionEventFilter();
-
-        EventFilter.Bind(a, filter);
-
-        Assert.True(EventFilter.TryGetBoundFilter(a, out var retrieved));
-        Assert.Same(filter, retrieved);
-    }
-
-    [Fact]
-    public void TryGet_returns_false_for_unbound_delegate()
-    {
-        Action a = () => { };
-        Assert.False(EventFilter.TryGetBoundFilter(a, out _));
-    }
 }

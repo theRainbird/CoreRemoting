@@ -102,13 +102,11 @@ internal static class RemotingClientExtensions
         if (delegateReturnType != null && delegateReturnType != typeof(void))
             throw new NotSupportedException("Only void delegates are supported.");
 
-        // extract filter if the delegate is a filtered wrapper
         var delegateArg = (Delegate)argument;
-        var filter = delegateArg.Target is IFilteredEventHandler wrapper
-            ? wrapper.EventFilter
-            : EventFilter.TryGetBoundFilter(delegateArg, out var boundFilter)
-                ? boundFilter
-                : null;
+
+        // extracts the explicit filter (from wrapper Target or from CWT for custom delegates),
+        // and auto-attaches SessionEventFilter for session-bound events as needed
+        var filter = delegateArg.ApplyAutoSessionFilter(client.SessionId);
 
         var remoteDelegateInfo =
             new RemoteDelegateInfo(

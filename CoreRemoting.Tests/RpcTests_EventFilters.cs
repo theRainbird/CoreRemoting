@@ -234,4 +234,48 @@ public partial class RpcTests
         Assert.NotNull(filters[0]);
         Assert.IsType<SessionEventFilter>(filters[0]);
     }
+
+    [Fact]
+    [SuppressMessage("Usage", "xUnit1030:Do not call ConfigureAwait in test method", Justification = "<Pending>")]
+    public async Task SessionEventArgs_events_delivered_only_to_initiating_session_via_SessionEventFilter()
+    {
+        using var ctx = ValidationSyncContext.Install();
+
+        using var client1 = CreateConnectedClient();
+        using var client2 = CreateConnectedClient();
+
+        var proxy1 = client1.CreateProxy<ITestService>(EventFilterServiceName);
+        var proxy2 = client2.CreateProxy<ITestService>(EventFilterServiceName);
+
+        var hub = _serverFixture.Server.ServiceRegistry
+            .GetServiceRegistration(EventFilterServiceName).EventHub;
+
+        var count1 = new AsyncCounter();
+        var count2 = new AsyncCounter();
+
+        // both clients subscribe without explicit filters: the framework is expected
+        // to attach a SessionEventFilter automatically, because the event is typed
+        // as EventHandler<SessionEventArgs>
+        proxy1.SessionEvent += (s, e) => count1++;
+        proxy2.SessionEvent += (s, e) => count2++;
+
+        await WaitUntilAsync(
+            () => hub.GetHandlerCount(nameof(ITestService.SessionEvent)) == 2,
+            timeout: TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+
+        // client 1 fires — only client 1 should receive
+        proxy1.FireSessionEvent();
+        await count1.WaitForValue(1).Timeout(5).ConfigureAwait(false);
+        Assert.Equal(1, count1.Value);
+        Assert.False(await count2.WaitForValue(1).Expire(0.5).ConfigureAwait(false));
+
+        // client 2 fires — only client 2 should receive
+        proxy2.FireSessionEvent();
+        await count2.WaitForValue(1).Timeout(5).ConfigureAwait(false);
+        Assert.Equal(1, count2.Value);
+        Assert.False(await count1.WaitForValue(2).Expire(0.5).ConfigureAwait(false));
+        Assert.Equal(1, count1.Value);
+
+        CheckServerErrorCount();
+    }
 }

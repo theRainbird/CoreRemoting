@@ -10,17 +10,15 @@ namespace CoreRemoting.RemoteDelegates.EventFilters;
 /// </summary>
 public static class EventFilter
 {
+    private static readonly ConditionalWeakTable<Delegate, IEventFilter> _bindings = new();
+
     /// <summary>
     /// Combines several event filters into one filter.
     /// </summary>
-    /// <param name="first">The first filter.</param>
-    /// <param name="others">Other event filters.</param>
     public static IEventFilter Combine(this IEventFilter first, params IEventFilter[] others)
     {
         if (others == null || others.Length < 1 || !others.Any(f => f != null))
-        {
             return first;
-        }
 
         var sources = Enumerable
             .Repeat(first, 1)
@@ -34,9 +32,7 @@ public static class EventFilter
             if (filter is CombinedEventFilter combined)
             {
                 if (combined.EventFilters != null)
-                {
                     flattened.AddRange(combined.EventFilters);
-                }
             }
             else
             {
@@ -45,21 +41,110 @@ public static class EventFilter
         }
 
         if (flattened.Count == 0)
-        {
             return null;
-        }
 
         if (flattened.Count == 1)
-        {
             return flattened[0];
-        }
 
         return new CombinedEventFilter(flattened.ToArray());
     }
 
-    private static readonly ConditionalWeakTable<Delegate, IEventFilter> _bindings = new();
+    /// <summary>
+    /// Extracts the event filter attached to the given delegate, or null if none.
+    /// </summary>
+    public static IEventFilter GetFilter(this Delegate eventHandler)
+    {
+        if (eventHandler == null)
+            return null;
 
-    // internal — used by FilteredCustomHandler and MapArguments
+        if (eventHandler.Target is IFilteredEventHandler wrapper)
+            return wrapper.EventFilter;
+
+        if (TryGetBoundFilter(eventHandler, out var bound))
+            return bound;
+
+        return null;
+    }
+
+    /// <summary>
+    /// Checks whether the filter attached to the given delegate is or contains
+    /// an instance of <typeparamref name="TEventFilter"/>.
+    /// </summary>
+    public static bool Contains<TEventFilter>(this Delegate eventHandler)
+        where TEventFilter : IEventFilter
+    {
+        return eventHandler.GetFilter().Contains<TEventFilter>();
+    }
+
+    /// <summary>
+    /// Checks whether this filter is or contains an instance of <typeparamref name="TEventFilter"/>.
+    /// </summary>
+    public static bool Contains<TEventFilter>(this IEventFilter filter)
+        where TEventFilter : IEventFilter
+    {
+        if (filter == null)
+            return false;
+
+        if (filter is TEventFilter)
+            return true;
+
+        if (filter is CombinedEventFilter combined && combined.EventFilters != null)
+        {
+            foreach (var inner in combined.EventFilters)
+            {
+                if (inner.Contains<TEventFilter>())
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Determines whether the given event handler is bound to a session.
+    /// Returns true when any parameter type is assignable to <see cref="SessionEventArgs"/>.
+    /// </summary>
+    public static bool IsSessionBoundEvent(this Delegate eventHandler)
+    {
+        var parameters = eventHandler?.Method?.GetParameters();
+        if (parameters == null)
+            return false;
+
+        foreach (var parameter in parameters)
+        {
+            if (typeof(SessionEventArgs).IsAssignableFrom(parameter.ParameterType))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Applies an auto-created <see cref="SessionEventFilter"/> for session-bound events,
+    /// unless an explicit session filter is already present in the chain.
+    /// </summary>
+    /// <remarks>
+    /// When <paramref name="sessionId"/> is <c>null</c>, a filter with an empty session id
+    /// (<see cref="Guid.Empty"/>) is attached. That filter matches only session-bound events
+    /// fired outside of a session context; the server side may replace the sentinel with the
+    /// actual session id on deserialization.
+    /// </remarks>
+    public static IEventFilter ApplyAutoSessionFilter(this Delegate eventHandler, Guid? sessionId)
+    {
+        var filter = eventHandler.GetFilter();
+
+        if (filter.Contains<SessionEventFilter>())
+            return filter;
+
+        if (!eventHandler.IsSessionBoundEvent())
+            return filter;
+
+        return new SessionEventFilter(sessionId ?? Guid.Empty).Combine(filter);
+    }
+
+    /// <summary>
+    /// Binds an event filter to the given delegate instance via a weak table.
+    /// </summary>
     internal static void Bind(Delegate handler, IEventFilter filter)
     {
         if (handler == null) throw new ArgumentNullException(nameof(handler));
@@ -69,6 +154,9 @@ public static class EventFilter
         _bindings.Add(handler, filter);
     }
 
+    /// <summary>
+    /// Tries to get the filter bound to the given delegate instance.
+    /// </summary>
     internal static bool TryGetBoundFilter(Delegate handler, out IEventFilter filter)
     {
         if (handler == null)
