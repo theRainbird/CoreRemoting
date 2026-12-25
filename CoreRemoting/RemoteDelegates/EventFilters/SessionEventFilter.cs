@@ -36,6 +36,13 @@ public class SessionEventFilter : EventFilterBase<SessionEventArgs>
     public Guid[] Sessions { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether this filter is an auto-attached placeholder.
+    /// Auto filters are resolved on the server against the current session id.
+    /// </summary>
+    [DataMember]
+    public bool Auto { get; set; }
+
+    /// <summary>
     /// Returns true if SessionEventArgs is allowed to pass through the filter.
     /// </summary>
     /// <param name="sender">Event sender.</param>
@@ -45,17 +52,18 @@ public class SessionEventFilter : EventFilterBase<SessionEventArgs>
     /// </returns>
     protected override bool AllowInvocation(object sender, SessionEventArgs args)
     {
+        // auto filter is resolved on the server; if invoked locally (e.g. FilterLocally),
+        // it passes through since the client does not know which session id will be used
+        if (Auto)
+            return true;
+
         // empty set matches everything
         if (Sessions == null || Sessions.Length == 0)
-        {
             return true;
-        }
 
         // wrong event args type cannot match
         if (args == null)
-        {
             return false;
-        }
 
         return Sessions.Contains(args.SessionID);
     }

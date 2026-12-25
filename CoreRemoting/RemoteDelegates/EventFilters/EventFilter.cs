@@ -123,13 +123,7 @@ public static class EventFilter
     /// Applies an auto-created <see cref="SessionEventFilter"/> for session-bound events,
     /// unless an explicit session filter is already present in the chain.
     /// </summary>
-    /// <remarks>
-    /// When <paramref name="sessionId"/> is <c>null</c>, a filter with an empty session id
-    /// (<see cref="Guid.Empty"/>) is attached. That filter matches only session-bound events
-    /// fired outside of a session context; the server side may replace the sentinel with the
-    /// actual session id on deserialization.
-    /// </remarks>
-    public static IEventFilter ApplyAutoSessionFilter(this Delegate eventHandler, Guid? sessionId)
+    public static IEventFilter ApplyAutoSessionFilter(this Delegate eventHandler)
     {
         var filter = eventHandler.GetFilter();
 
@@ -139,7 +133,31 @@ public static class EventFilter
         if (!eventHandler.IsSessionBoundEvent())
             return filter;
 
-        return new SessionEventFilter(sessionId ?? Guid.Empty).Combine(filter);
+        return new SessionEventFilter { Auto = true }.Combine(filter);
+    }
+
+    /// <summary>
+    /// Resolves auto-attached <see cref="SessionEventFilter"/> placeholders against
+    /// the given session id. Called on the server side before storing a subscription.
+    /// </summary>
+    public static IEventFilter ResolveAutoSessionFilter(this IEventFilter filter, Guid sessionId)
+    {
+        if (filter == null)
+            return null;
+
+        if (filter is SessionEventFilter { Auto: true })
+            return new SessionEventFilter(sessionId);
+
+        if (filter is CombinedEventFilter combined && combined.EventFilters != null)
+        {
+            var resolved = combined.EventFilters
+                .Select(f => f.ResolveAutoSessionFilter(sessionId))
+                .ToArray();
+
+            return new CombinedEventFilter(resolved);
+        }
+
+        return filter;
     }
 
     /// <summary>

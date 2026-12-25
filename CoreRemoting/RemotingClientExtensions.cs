@@ -106,7 +106,7 @@ internal static class RemotingClientExtensions
 
         // extracts the explicit filter (from wrapper Target or from CWT for custom delegates),
         // and auto-attaches SessionEventFilter for session-bound events as needed
-        var filter = delegateArg.ApplyAutoSessionFilter(client.SessionId);
+        var filter = delegateArg.ApplyAutoSessionFilter();
 
         var remoteDelegateInfo =
             new RemoteDelegateInfo(

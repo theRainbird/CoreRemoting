@@ -5,7 +5,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using CoreRemoting.Channels;
 using CoreRemoting.Channels.Tcp;
+using CoreRemoting.RemoteDelegates.EventFilters;
 using CoreRemoting.Tests.Tools;
+using CoreRemoting.Threading;
+using CoreRemoting.Toolbox;
 using Xunit;
 
 namespace CoreRemoting.Tests.Sessions;
@@ -629,6 +632,86 @@ public class SessionResumeTests_ServerRestart : SessionResumeTests_Base
             await Task.Delay(500).ConfigureAwait(false);
             CheckServerErrorCount();
             await server.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    [Fact]
+    [SuppressMessage("Usage", "xUnit1030:Do not call ConfigureAwait(false) in test method", Justification = "<Pending>")]
+    public async Task Session_event_auto_filter_survives_server_restart()
+    {
+        using var ctx = ValidationSyncContext.Install();
+        int networkPort = Interlocked.Increment(ref _nextPort);
+
+        var serverA = StartServer(networkPort, AuthenticationRequiredForNegativeTests);
+        try
+        {
+            using var client = CreateClient(networkPort, AuthenticationRequiredForNegativeTests);
+            await client.ConnectAsync().ConfigureAwait(false);
+
+            var originalSessionId = client.SessionId;
+            var proxy = client.CreateProxy<ITestService>();
+
+            var clientEventCount = new AsyncCounter();
+
+            // no explicit filter: the framework auto-attaches SessionEventFilter
+            // because SessionEvent is typed as EventHandler<SessionEventArgs>
+            proxy.SessionEvent += (s, e) => clientEventCount++;
+
+            // event fired before restart reaches the client
+            proxy.FireSessionEvent();
+            await clientEventCount.WaitForValue(1)
+                .Timeout(5).ConfigureAwait(false);
+
+            ReconnectedEventArgs reconnectedArgs = null;
+            client.Reconnected += (_, e) => Interlocked.CompareExchange(ref reconnectedArgs, e, null);
+
+            await serverA.HardKill().ConfigureAwait(false);
+            await serverA.DisposeAsync().ConfigureAwait(false);
+
+            await WaitUntilAsync(() => !client.IsConnected, TimeSpan.FromSeconds(5));
+
+            var serverB = StartServer(networkPort, AuthenticationRequiredForNegativeTests);
+            try
+            {
+                await WaitUntilAsync(() => Volatile.Read(ref reconnectedArgs) != null, TimeSpan.FromSeconds(20));
+
+                var reconnect = reconnectedArgs;
+                Assert.False(reconnect.SessionResumed);
+                Assert.NotEqual(originalSessionId, reconnect.SessionId);
+                Assert.True(reconnect.SubscriptionsRestored);
+                Assert.Equal(reconnect.SessionId, client.SessionId);
+
+                // replay resent RemoteDelegateInfo with Filter = SessionEventFilter { Auto = true };
+                // the new server resolved it against the new session id, so an event fired
+                // by the new server must reach the client
+                proxy.FireSessionEvent();
+                await clientEventCount.WaitForValue(2)
+                    .Timeout(5).ConfigureAwait(false);
+
+                // verify server-side state: the filter is bound to the new session id,
+                // not to the original one
+                var hub = serverB.ServiceRegistry
+                    .GetServiceRegistration(typeof(ITestService).FullName).EventHub;
+
+                var filters = hub.GetFilters(nameof(ITestService.SessionEvent));
+                Assert.Single(filters);
+
+                var sessionFilter = Assert.IsType<SessionEventFilter>(filters[0]);
+                Assert.False(sessionFilter.Auto);
+                Assert.Single(sessionFilter.Sessions);
+                Assert.Contains(reconnect.SessionId, sessionFilter.Sessions);
+                Assert.DoesNotContain(originalSessionId!.Value, sessionFilter.Sessions);
+            }
+            finally
+            {
+                await Task.Delay(500).ConfigureAwait(false);
+                CheckServerErrorCount();
+                await serverB.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await Task.Delay(500).ConfigureAwait(false);
         }
     }
 }

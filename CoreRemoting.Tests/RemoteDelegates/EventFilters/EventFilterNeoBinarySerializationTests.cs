@@ -120,6 +120,7 @@ public class EventFilterNeoBinarySerializationTests
 
         // allow the wrapper type and primitives; SessionEventFilter is allowed via the EventFilterRegistry hook
         config.AllowType<RemoteDelegateInfo>();
+        config.AllowType<bool>();
         config.AllowType<int>();
         config.AllowType<short>();
         config.AllowType<byte>();

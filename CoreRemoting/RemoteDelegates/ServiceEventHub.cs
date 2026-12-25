@@ -537,6 +537,8 @@ public class ServiceEventHub
     /// <param name="filter">Optional event filter.</param>
     public void AddHandler(string name, Guid handlerKey, Guid sessionId, Delegate handler, IEventFilter filter = null)
     {
+        // resolve auto-attached session filter placeholders against the subscription's session id
+        filter = filter.ResolveAutoSessionFilter(sessionId);
         DelegateHolders[name].AddHandler(handlerKey, sessionId, handler, filter);
     }
 

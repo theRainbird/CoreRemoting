@@ -220,7 +220,7 @@ public class EventFilterExtensionsTests
     public void ApplyAutoSessionFilter_returns_null_for_non_session_event()
     {
         Action<int> a = x => { };
-        Assert.Null(a.ApplyAutoSessionFilter(Guid.NewGuid()));
+        Assert.Null(a.ApplyAutoSessionFilter());
     }
 
     [Fact]
@@ -230,78 +230,111 @@ public class EventFilterExtensionsTests
         var explicitFilter = new AllowAllFilter();
         var wrapped = h.AddFilter(explicitFilter);
 
-        var filter = wrapped.ApplyAutoSessionFilter(Guid.NewGuid());
+        var filter = wrapped.ApplyAutoSessionFilter();
 
         Assert.Same(explicitFilter, filter);
     }
 
     [Fact]
-    public void ApplyAutoSessionFilter_adds_session_filter_for_session_bound_event()
+    public void ApplyAutoSessionFilter_adds_auto_session_filter_for_session_bound_event()
     {
-        var sessionId = Guid.NewGuid();
         EventHandler<SessionEventArgs> h = (s, e) => { };
-        var filter = h.ApplyAutoSessionFilter(sessionId);
+        var filter = h.ApplyAutoSessionFilter();
 
         Assert.NotNull(filter);
         var sessionFilter = Assert.IsType<SessionEventFilter>(filter);
-        Assert.Single(sessionFilter.Sessions);
-        Assert.Contains(sessionId, sessionFilter.Sessions);
-    }
-
-    [Fact]
-    public void ApplyAutoSessionFilter_with_null_sessionId_uses_empty_guid()
-    {
-        EventHandler<SessionEventArgs> h = (s, e) => { };
-        var filter = h.ApplyAutoSessionFilter(null);
-
-        Assert.NotNull(filter);
-        var sessionFilter = Assert.IsType<SessionEventFilter>(filter);
-        Assert.Single(sessionFilter.Sessions);
-        Assert.Contains(Guid.Empty, sessionFilter.Sessions);
+        Assert.True(sessionFilter.Auto);
+        Assert.NotNull(sessionFilter.Sessions);
+        Assert.Empty(sessionFilter.Sessions);
     }
 
     [Fact]
     public void ApplyAutoSessionFilter_preserves_explicit_session_filter()
     {
         var explicitId = Guid.NewGuid();
-        var passedId = Guid.NewGuid();
         EventHandler<SessionEventArgs> h = (s, e) => { };
         var wrapped = h.AddFilter(new SessionEventFilter(explicitId));
 
-        var filter = wrapped.ApplyAutoSessionFilter(passedId);
+        var filter = wrapped.ApplyAutoSessionFilter();
 
         var sessionFilter = Assert.IsType<SessionEventFilter>(filter);
+        Assert.False(sessionFilter.Auto);
+        Assert.Contains(explicitId, sessionFilter.Sessions);
+    }
+
+    [Fact]
+    public void ApplyAutoSessionFilter_combines_with_existing_non_session_filter()
+    {
+        EventHandler<SessionEventArgs> h = (s, e) => { };
+        var wrapped = h.AddFilter(new AllowAllFilter());
+
+        var filter = wrapped.ApplyAutoSessionFilter();
+
+        var combined = Assert.IsType<CombinedEventFilter>(filter);
+        Assert.Equal(2, combined.EventFilters.Length);
+        Assert.Contains(combined.EventFilters, f => f is SessionEventFilter { Auto: true });
+        Assert.Contains(combined.EventFilters, f => f is AllowAllFilter);
+    }
+
+    // --- ResolveAutoSessionFilter ---
+
+    [Fact]
+    public void ResolveAutoSessionFilter_replaces_auto_session_filter()
+    {
+        var sessionId = Guid.NewGuid();
+        IEventFilter filter = new SessionEventFilter { Auto = true };
+
+        var resolved = filter.ResolveAutoSessionFilter(sessionId);
+
+        var sessionFilter = Assert.IsType<SessionEventFilter>(resolved);
+        Assert.False(sessionFilter.Auto);
+        Assert.Single(sessionFilter.Sessions);
+        Assert.Contains(sessionId, sessionFilter.Sessions);
+    }
+
+    [Fact]
+    public void ResolveAutoSessionFilter_preserves_explicit_session_filter()
+    {
+        var explicitId = Guid.NewGuid();
+        var passedId = Guid.NewGuid();
+        IEventFilter filter = new SessionEventFilter(explicitId);
+
+        var resolved = filter.ResolveAutoSessionFilter(passedId);
+
+        var sessionFilter = Assert.IsType<SessionEventFilter>(resolved);
         Assert.Contains(explicitId, sessionFilter.Sessions);
         Assert.DoesNotContain(passedId, sessionFilter.Sessions);
     }
 
     [Fact]
-    public void ApplyAutoSessionFilter_combines_with_existing_filter()
+    public void ResolveAutoSessionFilter_recurses_into_combined()
     {
         var sessionId = Guid.NewGuid();
-        EventHandler<SessionEventArgs> h = (s, e) => { };
-        var wrapped = h.AddFilter(new AllowAllFilter());
+        IEventFilter filter = new CombinedEventFilter(
+            new AllowAllFilter(),
+            new SessionEventFilter { Auto = true });
 
-        var filter = wrapped.ApplyAutoSessionFilter(sessionId);
+        var resolved = filter.ResolveAutoSessionFilter(sessionId);
 
-        var combined = Assert.IsType<CombinedEventFilter>(filter);
+        var combined = Assert.IsType<CombinedEventFilter>(resolved);
         Assert.Equal(2, combined.EventFilters.Length);
-        Assert.Contains(combined.EventFilters, f => f is SessionEventFilter);
-        Assert.Contains(combined.EventFilters, f => f is AllowAllFilter);
+        Assert.Contains(combined.EventFilters, f => f is SessionEventFilter sf
+            && !sf.Auto && sf.Sessions.Contains(sessionId));
     }
 
     [Fact]
-    public void ApplyAutoSessionFilter_doesnt_add_second_session_filter_when_explicit_present()
+    public void ResolveAutoSessionFilter_returns_null_for_null()
     {
-        var explicitId = Guid.NewGuid();
-        var passedId = Guid.NewGuid();
-        EventHandler<SessionEventArgs> h = (s, e) => { };
-        var wrapped = h.AddFilter(new AllowAllFilter()).AddFilter(new SessionEventFilter(explicitId));
+        IEventFilter filter = null;
+        Assert.Null(filter.ResolveAutoSessionFilter(Guid.NewGuid()));
+    }
 
-        var filter = wrapped.ApplyAutoSessionFilter(passedId);
-
-        Assert.True(FilterContainsSessionId(filter, explicitId));
-        Assert.False(FilterContainsSessionId(filter, passedId));
+    [Fact]
+    public void ResolveAutoSessionFilter_leaves_non_auto_filters_untouched()
+    {
+        var filter = new AllowAllFilter();
+        var resolved = filter.ResolveAutoSessionFilter(Guid.NewGuid());
+        Assert.Same(filter, resolved);
     }
 
     // --- TryGetBoundFilter ---

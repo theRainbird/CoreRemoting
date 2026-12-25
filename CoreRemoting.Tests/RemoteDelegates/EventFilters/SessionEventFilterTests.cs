@@ -101,4 +101,22 @@ public class SessionEventFilterTests
         Assert.Throws<InvalidOperationException>(() =>
             filter.AllowInvocation());
     }
+
+    [Fact]
+    public void Auto_filter_matches_everything_until_resolved()
+    {
+        var filter = new SessionEventFilter { Auto = true };
+        Assert.True(filter.AllowInvocation(null, new SessionEventArgs(Guid.NewGuid())));
+        Assert.True(filter.AllowInvocation(null, new SessionEventArgs(Guid.Empty)));
+        Assert.True(filter.AllowInvocation(null, null));
+    }
+
+    [Fact]
+    public void Resolved_filter_does_not_match_other_sessions()
+    {
+        var sessionId = Guid.NewGuid();
+        var filter = new SessionEventFilter { Auto = true }.ResolveAutoSessionFilter(sessionId);
+        Assert.True(filter.AllowInvocation(null, new SessionEventArgs(sessionId)));
+        Assert.False(filter.AllowInvocation(null, new SessionEventArgs(Guid.NewGuid())));
+    }
 }

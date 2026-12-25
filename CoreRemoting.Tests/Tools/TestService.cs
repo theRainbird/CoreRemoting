@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CoreRemoting.RemoteDelegates;
 using CoreRemoting.Tests.ExternalTypes;
+using DryIoc;
 
 namespace CoreRemoting.Tests.Tools;
 
@@ -76,7 +77,7 @@ public class TestService : ITestService
     {
         // parameterless ctor picks SessionID from RemotingSession.Current:
         // when fired via RPC, that's the calling session
-        SessionEvent?.Invoke(this, new SessionEventArgs());
+        SessionEvent?.Invoke(null, new SessionEventArgs());
     }
 
     public void OneWayMethod()

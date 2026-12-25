@@ -997,6 +997,28 @@ public sealed class RemotingSession : IAsyncDisposable
         return returnValue;
     }
 
+    private void HandleEventSubscription_unused(ServiceEventHub eventHub, string eventName, bool subscription, Guid eventHandlerKey, IEventFilter eventFilter, object[] parameters)
+    {
+        if (parameters == null || parameters.Length != 1)
+            return;
+
+        var eventHandler = parameters[0] as Delegate;
+        if (eventHandler == null)
+            return;
+
+        if (subscription)
+        {
+            // resolve auto-attached session filter placeholders against the current session id
+            // to make sure that automatic session filter survives server restart
+            eventFilter = eventFilter.ResolveAutoSessionFilter(_sessionId);
+            eventHub.AddHandler(eventName, eventHandlerKey, _sessionId, eventHandler, eventFilter);
+            return;
+        }
+
+        // unsubscription
+        eventHub.RemoveHandler(eventName, eventHandlerKey);
+    }
+
     private void HandleEventSubscription(ServiceEventHub eventHub, string eventName, bool subscription, Guid eventHandlerKey, IEventFilter eventFilter, object[] parameters)
     {
         if (parameters == null || parameters.Length != 1)
