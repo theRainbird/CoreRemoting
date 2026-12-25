@@ -714,4 +714,123 @@ public class SessionResumeTests_ServerRestart : SessionResumeTests_Base
             await Task.Delay(500).ConfigureAwait(false);
         }
     }
+
+    [Fact]
+    [SuppressMessage("Usage", "xUnit1030:Do not call ConfigureAwait(false) in test method", Justification = "<Pending>")]
+    public async Task Session_event_auto_filter_survives_server_restart_with_two_clients()
+    {
+        using var ctx = ValidationSyncContext.Install();
+        int networkPort = Interlocked.Increment(ref _nextPort);
+
+        var serverA = StartServer(networkPort, AuthenticationRequiredForNegativeTests);
+        try
+        {
+            using var client1 = CreateClient(networkPort, AuthenticationRequiredForNegativeTests);
+            using var client2 = CreateClient(networkPort, AuthenticationRequiredForNegativeTests);
+            await client1.ConnectAsync().ConfigureAwait(false);
+            await client2.ConnectAsync().ConfigureAwait(false);
+
+            var originalSessionId1 = client1.SessionId;
+            var originalSessionId2 = client2.SessionId;
+            Assert.NotEqual(originalSessionId1, originalSessionId2);
+
+            var proxy1 = client1.CreateProxy<ITestService>();
+            var proxy2 = client2.CreateProxy<ITestService>();
+
+            var count1 = new AsyncCounter();
+            var count2 = new AsyncCounter();
+
+            // no explicit filter: auto-attached SessionEventFilter because args type is SessionEventArgs
+            proxy1.SessionEvent += (s, e) => count1++;
+            proxy2.SessionEvent += (s, e) => count2++;
+
+            // verifies that session events fired by client1 reach only client1,
+            // and session events fired by client2 reach only client2
+            async Task VerifyIsolationAsync()
+            {
+                var baseline1 = count1.Value;
+                var baseline2 = count2.Value;
+
+                // client1 fires - event reaches only client1
+                proxy1.FireSessionEvent();
+                await count1.WaitForValue(baseline1 + 1).Timeout(5).ConfigureAwait(false);
+                Assert.False(await count2.WaitForValue(baseline2 + 1).Expire(0.5).ConfigureAwait(false));
+
+                // client2 fires - event reaches only client2
+                proxy2.FireSessionEvent();
+                await count2.WaitForValue(baseline2 + 1).Timeout(5).ConfigureAwait(false);
+                Assert.False(await count1.WaitForValue(baseline1 + 2).Expire(0.5).ConfigureAwait(false));
+            }
+
+            // wait until both subscriptions are registered server-side
+            var hubA = serverA.ServiceRegistry
+                .GetServiceRegistration(typeof(ITestService).FullName).EventHub;
+            await WaitUntilAsync(
+                () => hubA.GetHandlerCount(nameof(ITestService.SessionEvent)) == 2,
+                TimeSpan.FromSeconds(5));
+
+            // round 1: verify isolation before restart
+            await VerifyIsolationAsync();
+
+            ReconnectedEventArgs reconnected1 = null;
+            ReconnectedEventArgs reconnected2 = null;
+            client1.Reconnected += (_, e) => Interlocked.CompareExchange(ref reconnected1, e, null);
+            client2.Reconnected += (_, e) => Interlocked.CompareExchange(ref reconnected2, e, null);
+
+            await serverA.HardKill().ConfigureAwait(false);
+            await serverA.DisposeAsync().ConfigureAwait(false);
+
+            await WaitUntilAsync(() => !client1.IsConnected, TimeSpan.FromSeconds(5));
+            await WaitUntilAsync(() => !client2.IsConnected, TimeSpan.FromSeconds(5));
+
+            var serverB = StartServer(networkPort, AuthenticationRequiredForNegativeTests);
+            try
+            {
+                await WaitUntilAsync(() => Volatile.Read(ref reconnected1) != null, TimeSpan.FromSeconds(20));
+                await WaitUntilAsync(() => Volatile.Read(ref reconnected2) != null, TimeSpan.FromSeconds(20));
+
+                Assert.False(reconnected1.SessionResumed);
+                Assert.False(reconnected2.SessionResumed);
+                Assert.NotEqual(originalSessionId1, reconnected1.SessionId);
+                Assert.NotEqual(originalSessionId2, reconnected2.SessionId);
+                Assert.NotEqual(reconnected1.SessionId, reconnected2.SessionId);
+                Assert.True(reconnected1.SubscriptionsRestored);
+                Assert.True(reconnected2.SubscriptionsRestored);
+
+                // round 2: verify isolation after restart
+                await VerifyIsolationAsync();
+
+                // server-side filters resolved to the new session ids, not the old ones
+                var hubB = serverB.ServiceRegistry
+                    .GetServiceRegistration(typeof(ITestService).FullName).EventHub;
+
+                var filters = hubB.GetFilters(nameof(ITestService.SessionEvent))
+                    .Cast<SessionEventFilter>()
+                    .ToArray();
+
+                Assert.Equal(2, filters.Length);
+                Assert.All(filters, sf =>
+                {
+                    Assert.False(sf.Auto);
+                    Assert.Single(sf.Sessions);
+                });
+
+                var resolvedIds = filters.Select(sf => sf.Sessions[0]).ToArray();
+                Assert.Contains(reconnected1.SessionId, resolvedIds);
+                Assert.Contains(reconnected2.SessionId, resolvedIds);
+                Assert.DoesNotContain(originalSessionId1.Value, resolvedIds);
+                Assert.DoesNotContain(originalSessionId2.Value, resolvedIds);
+            }
+            finally
+            {
+                await Task.Delay(500).ConfigureAwait(false);
+                CheckServerErrorCount();
+                await serverB.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await Task.Delay(500).ConfigureAwait(false);
+        }
+    }
 }

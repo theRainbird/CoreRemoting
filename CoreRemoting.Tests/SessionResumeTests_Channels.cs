@@ -99,4 +99,52 @@ public static class SessionResumeTests_Channels
             protected override bool AuthenticationRequiredForResumeTests => false;
         }
     }
+
+    public class ServerRestart_NullChannel : SessionResumeTests_ServerRestart
+    {
+        protected override IServerChannel ServerChannel => new NullServerChannel();
+        protected override IClientChannel ClientChannel => new NullClientChannel();
+
+        public class Encrypted : ServerRestart_NullChannel
+        {
+            protected override bool MessageEncryption => true;
+        }
+
+        public class Auth : ServerRestart_NullChannel
+        {
+            protected override bool AuthenticationRequiredForNegativeTests => true;
+            protected override bool AuthenticationRequiredForResumeTests => true;
+        }
+
+        public class EncryptedAuth : ServerRestart_NullChannel
+        {
+            protected override bool MessageEncryption => true;
+            protected override bool AuthenticationRequiredForNegativeTests => true;
+            protected override bool AuthenticationRequiredForResumeTests => true;
+        }
+    }
+
+    public class ServerRestart_WebSockets : SessionResumeTests_ServerRestart
+    {
+        protected override IServerChannel ServerChannel => new WebsocketServerChannel();
+        protected override IClientChannel ClientChannel => new WebsocketClientChannel();
+
+        public class Encrypted : ServerRestart_WebSockets
+        {
+            protected override bool MessageEncryption => true;
+        }
+
+        public class Auth : ServerRestart_WebSockets
+        {
+            protected override bool AuthenticationRequiredForNegativeTests => true;
+            protected override bool AuthenticationRequiredForResumeTests => true;
+        }
+
+        public class EncryptedAuth : ServerRestart_WebSockets
+        {
+            protected override bool MessageEncryption => true;
+            protected override bool AuthenticationRequiredForNegativeTests => true;
+            protected override bool AuthenticationRequiredForResumeTests => true;
+        }
+    }
 }

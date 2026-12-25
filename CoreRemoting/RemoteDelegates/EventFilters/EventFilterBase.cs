@@ -9,7 +9,7 @@ namespace CoreRemoting.RemoteDelegates.EventFilters;
 /// <typeparam name="TEventArgs">Event arguments type.</typeparam>
 [DataContract]
 [Serializable]
-public abstract class EventFilterBase<TEventArgs> : IEventFilter where TEventArgs : EventArgs
+public abstract class EventFilterBase<TEventArgs> : IEventFilter where TEventArgs : class
 {
     /// <summary>
     /// Determines whether this filter allows invoking the event handler.
@@ -18,7 +18,7 @@ public abstract class EventFilterBase<TEventArgs> : IEventFilter where TEventArg
     /// <returns>
     ///   <c>true</c> if invocation is allowed; otherwise, <c>false</c>.
     /// </returns>
-    public bool AllowInvocation(params object[] parameters)
+    public virtual bool AllowInvocation(params object[] parameters)
     {
         if (parameters == null)
         {
