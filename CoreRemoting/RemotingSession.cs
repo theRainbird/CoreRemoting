@@ -12,6 +12,7 @@ using CoreRemoting.Channels;
 using CoreRemoting.DependencyInjection;
 using CoreRemoting.Encryption;
 using CoreRemoting.RemoteDelegates;
+using CoreRemoting.RemoteDelegates.EventFilters;
 using CoreRemoting.RpcMessaging;
 using CoreRemoting.Serialization;
 using CoreRemoting.Threading;
@@ -708,6 +709,7 @@ public sealed class RemotingSession : IAsyncDisposable
         var oneWay = false;
         var registration = default(ServiceRegistration);
         var eventHandlerKey = default(Guid);
+        var eventFilter = default(IEventFilter);
 
         try
         {
@@ -724,6 +726,10 @@ public sealed class RemotingSession : IAsyncDisposable
                 out var parameterTypes);
 
             eventHandlerKey = SubscriptionTracker.ExtractHandlerKey(parameterValues);
+
+            // extract event filter from remote delegate info before mapping replaces it with a delegate proxy
+            if (parameterValues.Length > 0 && parameterValues[0] is RemoteDelegateInfo subscriptionInfo)
+                eventFilter = subscriptionInfo.Filter;
 
             parameterValues = MapArguments(parameterValues, parameterTypes);
             serverRpcContext.MethodCallParameterValues = parameterValues;
@@ -788,7 +794,7 @@ public sealed class RemotingSession : IAsyncDisposable
 
                     // event accessor is called
                     HandleEventSubscription(serverRpcContext.EventHub,
-                        eventName, subscription, eventHandlerKey, serverRpcContext.MethodCallParameterValues);
+                        eventName, subscription, eventHandlerKey, eventFilter, serverRpcContext.MethodCallParameterValues);
                     result = null;
                 }
                 else
@@ -995,7 +1001,7 @@ public sealed class RemotingSession : IAsyncDisposable
         return returnValue;
     }
 
-    private void HandleEventSubscription(ServiceEventHub eventHub, string eventName, bool subscription, Guid eventHandlerKey, object[] parameters)
+    private void HandleEventSubscription(ServiceEventHub eventHub, string eventName, bool subscription, Guid eventHandlerKey, IEventFilter eventFilter, object[] parameters)
     {
         if (parameters == null || parameters.Length != 1)
             return;
@@ -1005,7 +1011,7 @@ public sealed class RemotingSession : IAsyncDisposable
             return;
 
         if (subscription)
-            eventHub.AddHandler(eventName, eventHandlerKey, _sessionId, eventHandler);
+            eventHub.AddHandler(eventName, eventHandlerKey, _sessionId, eventHandler, eventFilter);
         else
             eventHub.RemoveHandler(eventName, eventHandlerKey);
     }

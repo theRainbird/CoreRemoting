@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.Serialization;
+using CoreRemoting.RemoteDelegates.EventFilters;
 
 namespace CoreRemoting.RemoteDelegates;
 
@@ -16,15 +17,20 @@ public class RemoteDelegateInfo
     [DataMember]
     private string _delegateTypeName;
 
+    [DataMember]
+    private IEventFilter _filter;
+
     /// <summary>
     /// Creates a new instance of the RemoteDelegateInfo class.
     /// </summary>
     /// <param name="handlerKey">Unique handler key of the client delegate</param>
     /// <param name="delegateTypeName">Type name of the client delegate</param>
-    public RemoteDelegateInfo(Guid handlerKey, string delegateTypeName)
+    /// <param name="filter">Optional event filter</param>
+    public RemoteDelegateInfo(Guid handlerKey, string delegateTypeName, IEventFilter filter = null)
     {
         _handlerKey = handlerKey;
         _delegateTypeName = delegateTypeName;
+        _filter = filter;
     }
 
     /// <summary>
@@ -36,4 +42,9 @@ public class RemoteDelegateInfo
     /// Gets the type name of the client delegate.
     /// </summary>
     public string DelegateTypeName => _delegateTypeName;
+
+    /// <summary>
+    /// Gets the event filter, or null if no filtering.
+    /// </summary>
+    public IEventFilter Filter => _filter;
 }
