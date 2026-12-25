@@ -727,11 +727,7 @@ public sealed class RemotingSession : IAsyncDisposable
 
             eventHandlerKey = SubscriptionTracker.ExtractHandlerKey(parameterValues);
 
-            // extract event filter from remote delegate info before mapping replaces it with a delegate proxy
-            if (parameterValues.Length > 0 && parameterValues[0] is RemoteDelegateInfo subscriptionInfo)
-                eventFilter = subscriptionInfo.Filter;
-
-            parameterValues = MapArguments(parameterValues, parameterTypes);
+            parameterValues = MapArguments(parameterValues, parameterTypes, out eventFilter);
             serverRpcContext.MethodCallParameterValues = parameterValues;
             serverRpcContext.MethodCallParameterTypes = parameterTypes;
 
@@ -1076,17 +1072,21 @@ public sealed class RemotingSession : IAsyncDisposable
     /// <param name="arguments">Array of parameter values</param>
     /// <param name="argumentTypes">Array of parameter types</param>
     /// <returns>Array of arguments (includes mapped ones)</returns>
-    private object[] MapArguments(object[] arguments, Type[] argumentTypes)
+    private object[] MapArguments(object[] arguments, Type[] argumentTypes, out IEventFilter eventFilter)
     {
-        object[] mappedArguments = new object[arguments.Length];
+        eventFilter = null;
+        var mappedArguments = new object[arguments.Length];
 
-        for (int i = 0; i < arguments.Length; i++)
+        for (var i = 0; i < arguments.Length; i++)
         {
             var argument = arguments[i];
             var type = argumentTypes[i];
 
-            if (MapDelegateArgument(argument, out var mappedArgument))
+            if (MapDelegateArgument(argument, out var mappedArgument, out var filter))
+            {
                 mappedArguments[i] = mappedArgument;
+                eventFilter = filter;
+            }
             else if (MapLinqExpressionArgument(type, argument, out mappedArgument))
                 mappedArguments[i] = mappedArgument;
             else
@@ -1103,13 +1103,16 @@ public sealed class RemotingSession : IAsyncDisposable
     /// <param name="mappedArgument">Out: argument value where delegate value is mapped into delegate proxy</param>
     /// <returns>True if mapping applied, otherwise false</returns>
     /// <exception cref="ArgumentNullException">Thrown if no session is provided</exception>
-    private bool MapDelegateArgument(object argument, out object mappedArgument)
+    private bool MapDelegateArgument(object argument, out object mappedArgument, out IEventFilter filter)
     {
         if (!(argument is RemoteDelegateInfo remoteDelegateInfo))
         {
             mappedArgument = argument;
+            filter = null;
             return false;
         }
+
+        filter = remoteDelegateInfo.Filter;
 
         if (_delegateProxyCache.TryGetValue(remoteDelegateInfo.HandlerKey, out var value))
         {
@@ -1119,7 +1122,7 @@ public sealed class RemotingSession : IAsyncDisposable
 
         var delegateType = Type.GetType(remoteDelegateInfo.DelegateTypeName);
 
-        // Forge a delegate proxy and initiate remote delegate invocation, when it is invoked
+        // forge a delegate proxy and initiate remote delegate invocation, when it is invoked
         var delegateProxy =
             _delegateProxyFactory.Create(delegateType, delegateArgs =>
                 RemoteDelegateInvocation
