@@ -106,7 +106,9 @@ internal static class RemotingClientExtensions
         var delegateArg = (Delegate)argument;
         var filter = delegateArg.Target is IFilteredEventHandler wrapper
             ? wrapper.EventFilter
-            : null;
+            : EventFilter.TryGetBoundFilter(delegateArg, out var boundFilter)
+                ? boundFilter
+                : null;
 
         var remoteDelegateInfo =
             new RemoteDelegateInfo(

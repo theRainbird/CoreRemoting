@@ -209,4 +209,29 @@ public partial class RpcTests
             () => hub.GetHandlerCount(nameof(ITestService.HeavyEvent)) == 0,
             timeout: TimeSpan.FromSeconds(20)).ConfigureAwait(false);
     }
+
+    [Fact]
+    [SuppressMessage("Usage", "xUnit1030:Do not call ConfigureAwait in test method", Justification = "<Pending>")]
+    public async Task Custom_delegate_with_filter_stores_filter_on_server()
+    {
+        using var ctx = ValidationSyncContext.Install();
+        using var client = CreateConnectedClient();
+
+        var proxy = client.CreateProxy<ITestService>(EventFilterServiceName);
+        var hub = _serverFixture.Server.ServiceRegistry
+            .GetServiceRegistration(EventFilterServiceName).EventHub;
+
+        ServerEventHandler handler = s => { };
+        var filter = new SessionEventFilter(); // empty -> matches everything
+        proxy.CustomDelegateEvent += handler.AddFilter(filter, filterLocally: false);
+
+        await WaitUntilAsync(
+            () => hub.GetHandlerCount(nameof(ITestService.CustomDelegateEvent)) == 1,
+            timeout: TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+
+        var filters = hub.GetFilters(nameof(ITestService.CustomDelegateEvent));
+        Assert.Single(filters);
+        Assert.NotNull(filters[0]);
+        Assert.IsType<SessionEventFilter>(filters[0]);
+    }
 }

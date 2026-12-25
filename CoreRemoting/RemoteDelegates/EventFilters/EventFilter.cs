@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 namespace CoreRemoting.RemoteDelegates.EventFilters;
 
@@ -54,5 +55,28 @@ public static class EventFilter
         }
 
         return new CombinedEventFilter(flattened.ToArray());
+    }
+
+    private static readonly ConditionalWeakTable<Delegate, IEventFilter> _bindings = new();
+
+    // internal — used by FilteredCustomHandler and MapArguments
+    internal static void Bind(Delegate handler, IEventFilter filter)
+    {
+        if (handler == null) throw new ArgumentNullException(nameof(handler));
+        if (filter == null) throw new ArgumentNullException(nameof(filter));
+
+        _bindings.Remove(handler);
+        _bindings.Add(handler, filter);
+    }
+
+    internal static bool TryGetBoundFilter(Delegate handler, out IEventFilter filter)
+    {
+        if (handler == null)
+        {
+            filter = null;
+            return false;
+        }
+
+        return _bindings.TryGetValue(handler, out filter);
     }
 }

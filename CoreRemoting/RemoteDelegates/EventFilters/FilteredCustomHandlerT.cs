@@ -24,6 +24,10 @@ internal class FilteredCustomHandler<TDelegate> : IFilteredEventHandler where TD
         EventFilter = eventFilter.Combine(sourceFilter);
         FilterLocally = filterLocally;
         TypedInvoke = BuildTypedInvoke();
+
+        // bind the filter to the compiled delegate instance — this is what the user
+        // will actually pass to +=, so MapArguments can look it up via CWT
+        EventFilters.EventFilter.Bind(TypedInvoke, EventFilter);
     }
 
     private void ExtractSourceHandler(TDelegate eventHandler, out TDelegate sourceHandler, out IEventFilter sourceFilter)
