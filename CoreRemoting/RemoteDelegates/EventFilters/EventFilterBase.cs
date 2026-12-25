@@ -35,8 +35,11 @@ public abstract class EventFilterBase<TEventArgs> : IEventFilter where TEventArg
         var modifiedArgs = originalArgs;
         var result = AllowInvocation(sender, originalArgs, out modifiedArgs);
 
-        // replace the event arguments before sending
-        parameters[1] = modifiedArgs;
+        // only replace when the filter actually changed the args;
+        // preserves the original value when the args type does not match TEventArgs
+        if (!ReferenceEquals(modifiedArgs, originalArgs))
+            parameters[1] = modifiedArgs;
+
         return result;
     }
 

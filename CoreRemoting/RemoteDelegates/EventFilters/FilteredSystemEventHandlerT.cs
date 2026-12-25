@@ -6,7 +6,7 @@ namespace CoreRemoting.RemoteDelegates.EventFilters;
 /// Represents filtered event handler of type System.EventHandler{TEventArgs}.
 /// </summary>
 /// <typeparam name="TEventArgs">The type of the event args.</typeparam>
-internal class FilteredSystemEventHandler<TEventArgs> : IFilteredEventHandler where TEventArgs : EventArgs
+internal class FilteredSystemEventHandler<TEventArgs> : IFilteredEventHandler
 {
     /// <summary>
     /// Initializes a new instance of the FilteredSystemEventHandler class.
@@ -48,7 +48,10 @@ internal class FilteredSystemEventHandler<TEventArgs> : IFilteredEventHandler wh
             }
 
             // replace the event arguments
-            args = newArgs[1] as TEventArgs;
+            if (!ReferenceEquals(newArgs[1], args))
+            {
+                args = (TEventArgs)newArgs[1];
+            }
         }
 
         // invoke client handler

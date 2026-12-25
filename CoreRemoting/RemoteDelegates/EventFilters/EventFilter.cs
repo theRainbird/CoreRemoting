@@ -16,7 +16,7 @@ public static class EventFilter
     /// <param name="others">Other event filters.</param>
     public static IEventFilter Combine(this IEventFilter first, params IEventFilter[] others)
     {
-        if (others == null || others.Length < 1)
+        if (others == null || others.Length < 1 || !others.Any(f => f != null))
         {
             return first;
         }

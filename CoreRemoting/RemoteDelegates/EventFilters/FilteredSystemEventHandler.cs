@@ -24,6 +24,9 @@ internal class FilteredSystemEventHandler : IFilteredEventHandler
 
     private void ExtractSourceHandler(EventHandler eventHandler, out EventHandler sourceHandler, out IEventFilter sourceFilter)
     {
+        if (eventHandler == null)
+            throw new ArgumentNullException(nameof(eventHandler));
+
         sourceHandler = eventHandler;
         sourceFilter = default;
 
@@ -46,7 +49,10 @@ internal class FilteredSystemEventHandler : IFilteredEventHandler
                 return;
             }
 
-            args = newArgs[1] as EventArgs;
+            if (!ReferenceEquals(newArgs[1], args))
+            {
+                args = newArgs[1] as EventArgs;
+            }
         }
 
         // invoke client handler

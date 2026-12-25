@@ -17,7 +17,7 @@ public class SessionEventFilter : EventFilterBase<SessionEventArgs>
     /// </summary>
     public SessionEventFilter()
     {
-        Sessions = new HashSet<Guid>();
+        Sessions = [];
     }
 
     /// <summary>
@@ -26,14 +26,14 @@ public class SessionEventFilter : EventFilterBase<SessionEventArgs>
     /// <param name="sessions">Allowed session identities.</param>
     public SessionEventFilter(params Guid[] sessions)
     {
-        Sessions = new HashSet<Guid>(sessions ?? Enumerable.Empty<Guid>());
+        Sessions = [.. sessions ?? []];
     }
 
     /// <summary>
     /// Gets or sets the session identity set for this event filter.
     /// </summary>
     [DataMember]
-    public HashSet<Guid> Sessions { get; set; }
+    public Guid[] Sessions { get; set; }
 
     /// <summary>
     /// Returns true if SessionEventArgs is allowed to pass through the filter.
@@ -46,7 +46,7 @@ public class SessionEventFilter : EventFilterBase<SessionEventArgs>
     protected override bool AllowInvocation(object sender, SessionEventArgs args)
     {
         // empty set matches everything
-        if (Sessions == null || !Sessions.Any())
+        if (Sessions == null || Sessions.Length == 0)
         {
             return true;
         }

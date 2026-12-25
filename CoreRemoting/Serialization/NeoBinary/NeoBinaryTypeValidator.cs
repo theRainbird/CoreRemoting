@@ -106,7 +106,6 @@ public class NeoBinaryTypeValidator
 		if (typeof(IEventFilter).IsAssignableFrom(type) && EventFilterRegistry.IsRegistered(type))
 			return;
 
-
 		// Check if type is explicitly allowed
 		if (_allowedTypes.Contains(type))
 			return;

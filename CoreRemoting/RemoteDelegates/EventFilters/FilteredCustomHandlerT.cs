@@ -28,6 +28,9 @@ internal class FilteredCustomHandler<TDelegate> : IFilteredEventHandler where TD
 
     private void ExtractSourceHandler(TDelegate eventHandler, out TDelegate sourceHandler, out IEventFilter sourceFilter)
     {
+        if (eventHandler == null)
+            throw new ArgumentNullException(nameof(eventHandler));
+
         sourceHandler = eventHandler;
         sourceFilter = default;
 
