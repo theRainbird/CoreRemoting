@@ -593,7 +593,10 @@ public class ServiceEventHub
     /// Gets the count of event handlers for the given event or delegate property.
     /// </summary>
     /// <param name="name">Name of the event or delegate property.</param>
-    public int GetHandlerCount(string name) =>
+    /// <remarks>
+    /// Exposed for the unit tests only.
+    /// </remarks>
+    internal int GetHandlerCount(string name) =>
         DelegateHolders[name].HandlerCount;
 
     /// <summary>

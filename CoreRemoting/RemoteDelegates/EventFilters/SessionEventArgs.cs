@@ -16,7 +16,7 @@ public class SessionEventArgs : EventArgs
     /// </summary>
     public SessionEventArgs()
     {
-        SessionID = RemotingSession.Current != null ? RemotingSession.Current.SessionId : Guid.Empty;
+        SessionId = RemotingSession.Current != null ? RemotingSession.Current.SessionId : Guid.Empty;
     }
 
     /// <summary>
@@ -25,12 +25,12 @@ public class SessionEventArgs : EventArgs
     /// <param name="sessionId">Target session id (Guid.Empty matches all sessions).</param>
     public SessionEventArgs(Guid sessionId)
     {
-        SessionID = sessionId;
+        SessionId = sessionId;
     }
 
     /// <summary>
     /// Gets the session ID.
     /// </summary>
     [DataMember]
-    public Guid SessionID { get; set; }
+    public Guid SessionId { get; set; }
 }

@@ -214,65 +214,65 @@ public class EventFilterExtensionsTests
         Assert.False(d.IsSessionBoundEvent());
     }
 
-    // --- ApplyAutoSessionFilter ---
+    // --- WithAutoSessionFilter ---
 
     [Fact]
-    public void ApplyAutoSessionFilter_returns_null_for_non_session_event()
+    public void WithAutoSessionFilter_returns_null_for_non_session_event()
     {
         Action<int> a = x => { };
-        Assert.Null(a.ApplyAutoSessionFilter());
+        Assert.Null(a.WithAutoSessionFilter());
     }
 
     [Fact]
-    public void ApplyAutoSessionFilter_preserves_existing_filter_for_non_session_event()
+    public void WithAutoSessionFilter_preserves_existing_filter_for_non_session_event()
     {
         EventHandler h = (s, e) => { };
         var explicitFilter = new AllowAllFilter();
         var wrapped = h.AddFilter(explicitFilter);
 
-        var filter = wrapped.ApplyAutoSessionFilter();
+        var filter = wrapped.WithAutoSessionFilter();
 
         Assert.Same(explicitFilter, filter);
     }
 
     [Fact]
-    public void ApplyAutoSessionFilter_adds_auto_session_filter_for_session_bound_event()
+    public void WithAutoSessionFilter_adds_auto_session_filter_for_session_bound_event()
     {
         EventHandler<SessionEventArgs> h = (s, e) => { };
-        var filter = h.ApplyAutoSessionFilter();
+        var filter = h.WithAutoSessionFilter();
 
         Assert.NotNull(filter);
         var sessionFilter = Assert.IsType<SessionEventFilter>(filter);
-        Assert.True(sessionFilter.Auto);
-        Assert.NotNull(sessionFilter.Sessions);
-        Assert.Empty(sessionFilter.Sessions);
+        Assert.True(sessionFilter.IsAutoAttached);
+        Assert.NotNull(sessionFilter.SessionIds);
+        Assert.Empty(sessionFilter.SessionIds);
     }
 
     [Fact]
-    public void ApplyAutoSessionFilter_preserves_explicit_session_filter()
+    public void WithAutoSessionFilter_preserves_explicit_session_filter()
     {
         var explicitId = Guid.NewGuid();
         EventHandler<SessionEventArgs> h = (s, e) => { };
         var wrapped = h.AddFilter(new SessionEventFilter(explicitId));
 
-        var filter = wrapped.ApplyAutoSessionFilter();
+        var filter = wrapped.WithAutoSessionFilter();
 
         var sessionFilter = Assert.IsType<SessionEventFilter>(filter);
-        Assert.False(sessionFilter.Auto);
-        Assert.Contains(explicitId, sessionFilter.Sessions);
+        Assert.False(sessionFilter.IsAutoAttached);
+        Assert.Contains(explicitId, sessionFilter.SessionIds);
     }
 
     [Fact]
-    public void ApplyAutoSessionFilter_combines_with_existing_non_session_filter()
+    public void WithAutoSessionFilter_combines_with_existing_non_session_filter()
     {
         EventHandler<SessionEventArgs> h = (s, e) => { };
         var wrapped = h.AddFilter(new AllowAllFilter());
 
-        var filter = wrapped.ApplyAutoSessionFilter();
+        var filter = wrapped.WithAutoSessionFilter();
 
         var combined = Assert.IsType<CombinedEventFilter>(filter);
         Assert.Equal(2, combined.EventFilters.Length);
-        Assert.Contains(combined.EventFilters, f => f is SessionEventFilter { Auto: true });
+        Assert.Contains(combined.EventFilters, f => f is SessionEventFilter { IsAutoAttached: true });
         Assert.Contains(combined.EventFilters, f => f is AllowAllFilter);
     }
 
@@ -282,14 +282,14 @@ public class EventFilterExtensionsTests
     public void ResolveAutoSessionFilter_replaces_auto_session_filter()
     {
         var sessionId = Guid.NewGuid();
-        IEventFilter filter = new SessionEventFilter { Auto = true };
+        IEventFilter filter = new SessionEventFilter { IsAutoAttached = true };
 
         var resolved = filter.ResolveAutoSessionFilter(sessionId);
 
         var sessionFilter = Assert.IsType<SessionEventFilter>(resolved);
-        Assert.False(sessionFilter.Auto);
-        Assert.Single(sessionFilter.Sessions);
-        Assert.Contains(sessionId, sessionFilter.Sessions);
+        Assert.False(sessionFilter.IsAutoAttached);
+        Assert.Single(sessionFilter.SessionIds);
+        Assert.Contains(sessionId, sessionFilter.SessionIds);
     }
 
     [Fact]
@@ -302,8 +302,8 @@ public class EventFilterExtensionsTests
         var resolved = filter.ResolveAutoSessionFilter(passedId);
 
         var sessionFilter = Assert.IsType<SessionEventFilter>(resolved);
-        Assert.Contains(explicitId, sessionFilter.Sessions);
-        Assert.DoesNotContain(passedId, sessionFilter.Sessions);
+        Assert.Contains(explicitId, sessionFilter.SessionIds);
+        Assert.DoesNotContain(passedId, sessionFilter.SessionIds);
     }
 
     [Fact]
@@ -312,14 +312,14 @@ public class EventFilterExtensionsTests
         var sessionId = Guid.NewGuid();
         IEventFilter filter = new CombinedEventFilter(
             new AllowAllFilter(),
-            new SessionEventFilter { Auto = true });
+            new SessionEventFilter { IsAutoAttached = true });
 
         var resolved = filter.ResolveAutoSessionFilter(sessionId);
 
         var combined = Assert.IsType<CombinedEventFilter>(resolved);
         Assert.Equal(2, combined.EventFilters.Length);
         Assert.Contains(combined.EventFilters, f => f is SessionEventFilter sf
-            && !sf.Auto && sf.Sessions.Contains(sessionId));
+            && !sf.IsAutoAttached && sf.SessionIds.Contains(sessionId));
     }
 
     [Fact]
@@ -382,8 +382,8 @@ public class EventFilterExtensionsTests
 
     private static bool FilterContainsSessionId(IEventFilter filter, Guid id)
     {
-        if (filter is SessionEventFilter sf && sf.Sessions != null)
-            return sf.Sessions.Contains(id);
+        if (filter is SessionEventFilter sf && sf.SessionIds != null)
+            return sf.SessionIds.Contains(id);
 
         if (filter is CombinedEventFilter cf && cf.EventFilters != null)
             return cf.EventFilters.Any(f => FilterContainsSessionId(f, id));

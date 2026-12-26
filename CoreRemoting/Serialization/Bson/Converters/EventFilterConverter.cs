@@ -30,7 +30,7 @@ public class EventFilterConverter : JsonConverter
         }
 
         var type = value.GetType();
-        var name = EventFilterRegistry.GetName(type); // throws if not registered
+        var name = EventFilterRegistry.GetFilterName(type); // throws if not registered
 
         writer.WriteStartObject();
         writer.WritePropertyName(TypePropertyName);
@@ -67,7 +67,7 @@ public class EventFilterConverter : JsonConverter
         if (name == null)
             throw new SerializationException("event filter payload has no $type discriminator");
 
-        var type = EventFilterRegistry.GetType(name); // throws if not registered
+        var type = EventFilterRegistry.GetFilterType(name); // throws if not registered
 
         var filter = Activator.CreateInstance(type);
 

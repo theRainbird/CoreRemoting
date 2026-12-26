@@ -24,8 +24,8 @@ public class EventFilterBsonSerializationTests
 
         Assert.NotNull(deserialized.Filter);
         var deserializedFilter = Assert.IsType<SessionEventFilter>(deserialized.Filter);
-        Assert.Single(deserializedFilter.Sessions);
-        Assert.Contains(sessionId, deserializedFilter.Sessions);
+        Assert.Single(deserializedFilter.SessionIds);
+        Assert.Contains(sessionId, deserializedFilter.SessionIds);
     }
 
     [Fact]
@@ -41,9 +41,9 @@ public class EventFilterBsonSerializationTests
         var deserialized = serializer.Deserialize<RemoteDelegateInfo>(raw);
 
         var deserializedFilter = Assert.IsType<SessionEventFilter>(deserialized.Filter);
-        Assert.Equal(2, deserializedFilter.Sessions.Length);
-        Assert.Contains(s1, deserializedFilter.Sessions);
-        Assert.Contains(s2, deserializedFilter.Sessions);
+        Assert.Equal(2, deserializedFilter.SessionIds.Length);
+        Assert.Contains(s1, deserializedFilter.SessionIds);
+        Assert.Contains(s2, deserializedFilter.SessionIds);
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public class EventFilterBsonSerializationTests
         var deserialized = serializer.Deserialize<RemoteDelegateInfo>(raw);
 
         var deserializedFilter = Assert.IsType<SessionEventFilter>(deserialized.Filter);
-        Assert.Empty(deserializedFilter.Sessions);
+        Assert.Empty(deserializedFilter.SessionIds);
     }
 
     [Fact]

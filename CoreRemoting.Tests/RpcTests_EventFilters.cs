@@ -179,8 +179,8 @@ public partial class RpcTests
 
         var filters = hub.GetFilters(nameof(ITestService.HeavyEvent));
         Assert.Equal(2, filters.Length);
-        Assert.Contains(filters, f => f is SessionEventFilter sf && sf.Sessions.Length == 0);
-        Assert.Contains(filters, f => f is SessionEventFilter sf && sf.Sessions.Length == 1);
+        Assert.Contains(filters, f => f is SessionEventFilter sf && sf.SessionIds.Length == 0);
+        Assert.Contains(filters, f => f is SessionEventFilter sf && sf.SessionIds.Length == 1);
     }
 
     [Fact]

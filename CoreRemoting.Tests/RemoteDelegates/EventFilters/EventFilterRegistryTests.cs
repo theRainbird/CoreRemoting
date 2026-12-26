@@ -32,10 +32,10 @@ public class EventFilterRegistryTests
 
         Assert.True(EventFilterRegistry.IsRegistered(typeof(MyCustomFilter)));
 
-        var name = EventFilterRegistry.GetName(typeof(MyCustomFilter));
+        var name = EventFilterRegistry.GetFilterName(typeof(MyCustomFilter));
         Assert.Equal(typeof(MyCustomFilter).FullName, name);
 
-        var resolved = EventFilterRegistry.GetType(name);
+        var resolved = EventFilterRegistry.GetFilterType(name);
         Assert.Equal(typeof(MyCustomFilter), resolved);
     }
 
@@ -45,15 +45,28 @@ public class EventFilterRegistryTests
         EventFilterRegistry.Register<MyCustomFilter>();
         EventFilterRegistry.Register<MyCustomFilter>();
 
-        var name = EventFilterRegistry.GetName(typeof(MyCustomFilter));
+        var name = EventFilterRegistry.GetFilterName(typeof(MyCustomFilter));
         Assert.Equal(typeof(MyCustomFilter).FullName, name);
+    }
+
+    [Fact]
+    public void Register_throws_for_non_filter_type()
+    {
+        Assert.Throws<ArgumentException>(() => EventFilterRegistry.Register(typeof(string)));
+    }
+
+    [Fact]
+    public void Register_throws_for_abstract_types()
+    {
+        Assert.Throws<ArgumentException>(() => EventFilterRegistry.Register(typeof(IEventFilter)));
+        Assert.Throws<ArgumentException>(() => EventFilterRegistry.Register(typeof(EventFilterBase<string>)));
     }
 
     [Fact]
     public void GetType_throws_on_unregistered_type()
     {
         Assert.Throws<SerializationException>(() =>
-            EventFilterRegistry.GetType("Some.NonExistent.Type"));
+            EventFilterRegistry.GetFilterType("Some.NonExistent.Type"));
     }
 
     [Fact]
@@ -62,21 +75,21 @@ public class EventFilterRegistryTests
         Assert.False(EventFilterRegistry.IsRegistered(typeof(UnregisteredFilter)));
 
         Assert.Throws<SerializationException>(() =>
-            EventFilterRegistry.GetName(typeof(UnregisteredFilter)));
+            EventFilterRegistry.GetFilterName(typeof(UnregisteredFilter)));
     }
 
     [Fact]
     public void GetType_throws_on_null()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            EventFilterRegistry.GetType(null));
+            EventFilterRegistry.GetFilterType(null));
     }
 
     [Fact]
     public void GetName_throws_on_null()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            EventFilterRegistry.GetName(null));
+            EventFilterRegistry.GetFilterName(null));
     }
 
     [Fact]

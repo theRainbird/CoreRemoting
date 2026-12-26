@@ -17,30 +17,30 @@ public class SessionEventFilter : EventFilterBase<SessionEventArgs>
     /// </summary>
     public SessionEventFilter()
     {
-        Sessions = [];
+        SessionIds = [];
     }
 
     /// <summary>
     /// Initializes a new instance of the SessionEventFilter class.
     /// </summary>
-    /// <param name="sessions">Allowed session identities.</param>
-    public SessionEventFilter(params Guid[] sessions)
+    /// <param name="sessionIds">Allowed session identities.</param>
+    public SessionEventFilter(params Guid[] sessionIds)
     {
-        Sessions = [.. sessions ?? []];
+        SessionIds = [.. sessionIds ?? []];
     }
 
     /// <summary>
     /// Gets or sets the session identity set for this event filter.
     /// </summary>
     [DataMember]
-    public Guid[] Sessions { get; set; }
+    public Guid[] SessionIds { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether this filter is an auto-attached placeholder.
     /// Auto filters are resolved on the server against the current session id.
     /// </summary>
     [DataMember]
-    public bool Auto { get; set; }
+    public bool IsAutoAttached { get; set; }
 
     /// <summary>
     /// Returns true if SessionEventArgs is allowed to pass through the filter.
@@ -54,17 +54,17 @@ public class SessionEventFilter : EventFilterBase<SessionEventArgs>
     {
         // auto filter is resolved on the server; if invoked locally (e.g. FilterLocally),
         // it passes through since the client does not know which session id will be used
-        if (Auto)
+        if (IsAutoAttached)
             return true;
 
         // empty set matches everything
-        if (Sessions == null || Sessions.Length == 0)
+        if (SessionIds == null || SessionIds.Length == 0)
             return true;
 
         // wrong event args type cannot match
         if (args == null)
             return false;
 
-        return Sessions.Contains(args.SessionID);
+        return SessionIds.Contains(args.SessionId);
     }
 }

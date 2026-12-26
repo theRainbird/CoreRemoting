@@ -123,7 +123,7 @@ public static class EventFilter
     /// Applies an auto-created <see cref="SessionEventFilter"/> for session-bound events,
     /// unless an explicit session filter is already present in the chain.
     /// </summary>
-    public static IEventFilter ApplyAutoSessionFilter(this Delegate eventHandler)
+    public static IEventFilter WithAutoSessionFilter(this Delegate eventHandler)
     {
         var filter = eventHandler.GetFilter();
 
@@ -133,7 +133,7 @@ public static class EventFilter
         if (!eventHandler.IsSessionBoundEvent())
             return filter;
 
-        return new SessionEventFilter { Auto = true }.Combine(filter);
+        return new SessionEventFilter { IsAutoAttached = true }.Combine(filter);
     }
 
     /// <summary>
@@ -145,7 +145,7 @@ public static class EventFilter
         if (filter == null)
             return null;
 
-        if (filter is SessionEventFilter { Auto: true })
+        if (filter is SessionEventFilter { IsAutoAttached: true })
             return new SessionEventFilter(sessionId);
 
         if (filter is CombinedEventFilter combined && combined.EventFilters != null)

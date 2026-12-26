@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.Serialization;
 
 namespace CoreRemoting.RemoteDelegates.EventFilters;
@@ -24,20 +26,35 @@ public static class EventFilterRegistry
     /// Registers an event filter type.
     /// </summary>
     /// <typeparam name="T">Event filter type.</typeparam>
-    public static void Register<T>() where T : IEventFilter
-    {
-        var type = typeof(T);
-        var name = type.FullName;
+    public static void Register<T>()
+        where T : IEventFilter =>
+            Register(typeof(T));
 
+    /// <summary>
+    /// Registers an event filter type.
+    /// </summary>
+    /// <param name="type">Event filter type.</param>
+    public static void Register(Type type)
+    {
+        if (type == null)
+            throw new ArgumentNullException(nameof(type));
+
+        if (!typeof(IEventFilter).IsAssignableFrom(type))
+            throw new ArgumentException(
+                $"Type '{type.FullName}' does not implement {nameof(IEventFilter)}.",
+                    nameof(type));
+
+        if (type.IsAbstract || type.IsInterface)
+            throw new ArgumentException(
+                $"Type '{type.FullName}' cannot be registered because it is abstract or an interface.",
+                    nameof(type));
+
+        var name = type.FullName;
         if (name == null)
-        {
-            throw new InvalidOperationException($"cannot determine a full name for type '{type}'");
-        }
+            throw new InvalidOperationException($"Cannot determine a full name for type '{type}'");
 
         if (_typeToName.ContainsKey(type))
-        {
             return; // idempotent
-        }
 
         _nameToType[name] = type;
         _typeToName[type] = name;
@@ -49,18 +66,14 @@ public static class EventFilterRegistry
     /// <param name="name">Type full name.</param>
     /// <returns>The type.</returns>
     /// <exception cref="SerializationException">If the type is not registered.</exception>
-    public static Type GetType(string name)
+    public static Type GetFilterType(string name)
     {
         if (name == null)
-        {
             throw new ArgumentNullException(nameof(name));
-        }
 
         if (!_nameToType.TryGetValue(name, out var type))
-        {
             throw new SerializationException(
-                $"event filter type '{name}' is not registered. call EventFilterRegistry.Register<T>() on both sides");
-        }
+                $"Event filter type '{name}' is not registered. Use EventFilterRegistry.Register<T>() on both client and server.");
 
         return type;
     }
@@ -71,21 +84,26 @@ public static class EventFilterRegistry
     /// <param name="type">Event filter type.</param>
     /// <returns>The type name.</returns>
     /// <exception cref="SerializationException">If the type is not registered.</exception>
-    public static string GetName(Type type)
+    public static string GetFilterName(Type type)
     {
         if (type == null)
-        {
             throw new ArgumentNullException(nameof(type));
-        }
 
         if (!_typeToName.TryGetValue(type, out var name))
-        {
             throw new SerializationException(
-                $"event filter type '{type.FullName}' is not registered");
-        }
+                $"Event filter type '{type.FullName}' is not registered.");
 
         return name;
     }
+
+    /// <summary>
+    /// Determines whether the specified type is registered.
+    /// </summary>
+    /// <typeparam name="T">The type to check.</typeparam>
+    /// <returns>True if registered; otherwise, false.</returns>
+    public static bool IsRegistered<T>()
+        where T : IEventFilter =>
+            IsRegistered(typeof(T));
 
     /// <summary>
     /// Determines whether the specified type is registered.
@@ -95,9 +113,7 @@ public static class EventFilterRegistry
     public static bool IsRegistered(Type type)
     {
         if (type == null)
-        {
             return false;
-        }
 
         return _typeToName.ContainsKey(type);
     }
@@ -106,8 +122,6 @@ public static class EventFilterRegistry
     /// Gets all registered event filter types.
     /// </summary>
     /// <returns>Enumerable of registered types.</returns>
-    public static IEnumerable<Type> GetRegisteredTypes()
-    {
-        return _typeToName.Keys;
-    }
+    public static IEnumerable<Type> GetRegisteredTypes() =>
+        _typeToName.Keys;
 }

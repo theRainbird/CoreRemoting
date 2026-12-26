@@ -697,10 +697,10 @@ public class SessionResumeTests_ServerRestart : SessionResumeTests_Base
                 Assert.Single(filters);
 
                 var sessionFilter = Assert.IsType<SessionEventFilter>(filters[0]);
-                Assert.False(sessionFilter.Auto);
-                Assert.Single(sessionFilter.Sessions);
-                Assert.Contains(reconnect.SessionId, sessionFilter.Sessions);
-                Assert.DoesNotContain(originalSessionId!.Value, sessionFilter.Sessions);
+                Assert.False(sessionFilter.IsAutoAttached);
+                Assert.Single(sessionFilter.SessionIds);
+                Assert.Contains(reconnect.SessionId, sessionFilter.SessionIds);
+                Assert.DoesNotContain(originalSessionId!.Value, sessionFilter.SessionIds);
             }
             finally
             {
@@ -811,11 +811,11 @@ public class SessionResumeTests_ServerRestart : SessionResumeTests_Base
                 Assert.Equal(2, filters.Length);
                 Assert.All(filters, sf =>
                 {
-                    Assert.False(sf.Auto);
-                    Assert.Single(sf.Sessions);
+                    Assert.False(sf.IsAutoAttached);
+                    Assert.Single(sf.SessionIds);
                 });
 
-                var resolvedIds = filters.Select(sf => sf.Sessions[0]).ToArray();
+                var resolvedIds = filters.Select(sf => sf.SessionIds[0]).ToArray();
                 Assert.Contains(reconnected1.SessionId, resolvedIds);
                 Assert.Contains(reconnected2.SessionId, resolvedIds);
                 Assert.DoesNotContain(originalSessionId1.Value, resolvedIds);
