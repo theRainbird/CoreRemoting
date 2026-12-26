@@ -59,7 +59,8 @@ namespace CoreRemoting.Serialization.Bson
                     new IPAddressConverter(),
                     new IPEndPointConverter(),
                     new IsoDateTimeConverter(),
-                  //  new HashtableConverter()
+                    new EventFilterConverter(),
+                    //new HashtableConverter()
                 ]);
             }
 
@@ -75,7 +76,7 @@ namespace CoreRemoting.Serialization.Bson
             }
 
             settings.Converters = converters;
-            
+
             _serializer = JsonSerializer.Create(settings);
             CurrentSettings = settings;
         }
@@ -100,7 +101,7 @@ namespace CoreRemoting.Serialization.Bson
         public byte[] Serialize(Type type, object graph)
         {
             var envelope = new Envelope(graph);
-            
+
             using var stream = new MemoryStream();
             using var writer = new BsonDataWriter(stream);
             _serializer.Serialize(writer, envelope);
@@ -133,7 +134,7 @@ namespace CoreRemoting.Serialization.Bson
 
             var bsonValue = envelope?.Value;
             object value = null;
-            
+
             if (bsonValue != null)
                 value = Convert.ChangeType(bsonValue, envelope.Type);
 
@@ -141,7 +142,7 @@ namespace CoreRemoting.Serialization.Bson
         }
 
         /// <summary>
-        /// Gets whether parameter values must be put in an envelope object for proper deserialization, or not. 
+        /// Gets whether parameter values must be put in an envelope object for proper deserialization, or not.
         /// </summary>
         public bool EnvelopeNeededForParameterSerialization => true;
     }

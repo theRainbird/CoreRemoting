@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using CoreRemoting.RemoteDelegates;
+using CoreRemoting.RemoteDelegates.EventFilters;
 using CoreRemoting.RpcMessaging;
 using CoreRemoting.Serialization;
 using CoreRemoting.Serialization.Bson;
@@ -101,10 +102,17 @@ internal static class RemotingClientExtensions
         if (delegateReturnType != null && delegateReturnType != typeof(void))
             throw new NotSupportedException("Only void delegates are supported.");
 
+        var delegateArg = (Delegate)argument;
+
+        // extracts the explicit filter (from wrapper Target or from CWT for custom delegates),
+        // and auto-attaches SessionEventFilter for session-bound events as needed
+        var filter = delegateArg.WithAutoSessionFilter();
+
         var remoteDelegateInfo =
             new RemoteDelegateInfo(
-                handlerKey: client.ClientDelegateRegistry.RegisterClientDelegate((Delegate)argument, owner),
-                delegateTypeName: argumentType.FullName + ", " + argumentType.Assembly.GetName().Name);
+                handlerKey: client.ClientDelegateRegistry.RegisterClientDelegate(delegateArg, owner),
+                delegateTypeName: argumentType.FullName + ", " + argumentType.Assembly.GetName().Name,
+                filter: filter);
 
         mappedArgument = remoteDelegateInfo;
         return true;

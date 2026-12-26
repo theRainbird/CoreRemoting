@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using CoreRemoting.RemoteDelegates.EventFilters;
 using CoreRemoting.Toolbox;
 
 namespace CoreRemoting.RemoteDelegates;
@@ -143,7 +144,8 @@ public class ServiceEventHub
         /// <param name="handlerKey">Unique handler key of the client delegate.</param>
         /// <param name="sessionId">Session identifier of the subscriber.</param>
         /// <param name="handler">The handler.</param>
-        void AddHandler(Guid handlerKey, Guid sessionId, Delegate handler);
+        /// <param name="filter">Optional event filter.</param>
+        void AddHandler(Guid handlerKey, Guid sessionId, Delegate handler, IEventFilter filter = null);
 
         /// <summary>
         /// Removes a single occurrence of the handler with the specified key.
@@ -170,6 +172,15 @@ public class ServiceEventHub
         /// Gets the handler count.
         /// </summary>
         int HandlerCount { get; }
+
+        /// <summary>
+        /// Returns one filter per subscription entry (null for entries without filter).
+        /// </summary>
+        /// <remarks>
+        /// Exposed for the unit tests only.
+        /// </remarks>
+        /// <returns></returns>
+        IEventFilter[] GetFilters();
     }
 
     /// <summary>
@@ -310,6 +321,12 @@ public class ServiceEventHub
             // so no snapshot is taken and no lock is required here.
             foreach (var entry in _entries)
             {
+                var filter = entry.Value.Filter;
+
+                // filter is checked synchronously on the event source thread
+                if (filter != null && !filter.AllowInvocation(arguments))
+                    continue;
+
                 // an entry may represent multiple subscriptions of the same handler key,
                 // which must be fired separately to preserve multicast semantics
                 for (var i = 0; i < entry.Value.Count; i++)
@@ -321,7 +338,7 @@ public class ServiceEventHub
 
         private object DefaultReturnValue { get; }
 
-        public void AddHandler(Guid handlerKey, Guid sessionId, Delegate handler)
+        public void AddHandler(Guid handlerKey, Guid sessionId, Delegate handler, IEventFilter filter = null)
         {
             lock (_syncRoot)
             {
@@ -339,7 +356,7 @@ public class ServiceEventHub
                 }
                 else
                 {
-                    _entries[handlerKey] = new SubscriptionEntry(sessionId, handler, 1);
+                    _entries[handlerKey] = new SubscriptionEntry(sessionId, handler, 1, filter);
                 }
             }
         }
@@ -407,7 +424,21 @@ public class ServiceEventHub
             }
         }
 
-        private sealed record SubscriptionEntry(Guid SessionId, Delegate Handler, int Count);
+        public IEventFilter[] GetFilters()
+        {
+            var filters = new List<IEventFilter>();
+
+            foreach (var entry in _entries)
+                filters.Add(entry.Value.Filter);
+
+            return filters.ToArray();
+        }
+
+        private sealed record SubscriptionEntry(
+            Guid SessionId,
+            Delegate Handler,
+            int Count,
+            IEventFilter Filter = null);
     }
 
     private bool GetWiredTo(object instance) =>
@@ -503,9 +534,12 @@ public class ServiceEventHub
     /// <param name="handlerKey">Unique handler key of the client delegate.</param>
     /// <param name="sessionId">Session identifier of the subscriber.</param>
     /// <param name="handler">The handler.</param>
-    public void AddHandler(string name, Guid handlerKey, Guid sessionId, Delegate handler)
+    /// <param name="filter">Optional event filter.</param>
+    public void AddHandler(string name, Guid handlerKey, Guid sessionId, Delegate handler, IEventFilter filter = null)
     {
-        DelegateHolders[name].AddHandler(handlerKey, sessionId, handler);
+        // resolve auto-attached session filter placeholders against the subscription's session id
+        filter = filter.ResolveAutoSessionFilter(sessionId);
+        DelegateHolders[name].AddHandler(handlerKey, sessionId, handler, filter);
     }
 
     /// <summary>
@@ -559,7 +593,10 @@ public class ServiceEventHub
     /// Gets the count of event handlers for the given event or delegate property.
     /// </summary>
     /// <param name="name">Name of the event or delegate property.</param>
-    public int GetHandlerCount(string name) =>
+    /// <remarks>
+    /// Exposed for the unit tests only.
+    /// </remarks>
+    internal int GetHandlerCount(string name) =>
         DelegateHolders[name].HandlerCount;
 
     /// <summary>
@@ -567,6 +604,19 @@ public class ServiceEventHub
     /// </summary>
     public void Invoke(string eventName, params object[] arguments) =>
         DelegateInvoker.Invoke(this[eventName], arguments);
+
+    /// <summary>
+    /// Gets filters for the specified event name.
+    /// </summary>
+    /// <remarks>Exposed for the unit tests only.</remarks>
+    /// <param name="eventName">Event name.</param>
+    internal IEventFilter[] GetFilters(string eventName)
+    {
+        if (!DelegateHolders.TryGetValue(eventName, out var holder))
+            return [];
+
+        return holder.GetFilters();
+    }
 
     /// <summary>
     /// Creates a strong-typed <see cref="TypedEventHub{TInterface}"/> wrapping this hub.
@@ -643,8 +693,9 @@ public class ServiceEventHub
         /// <param name="handlerKey">Unique handler key of the client delegate.</param>
         /// <param name="sessionId">Session identifier of the subscriber.</param>
         /// <param name="handler">Event handler to add.</param>
-        public void AddHandler(Func<TInterface, string> getName, Guid handlerKey, Guid sessionId, Delegate handler) =>
-            Hub.AddHandler(getName(null), handlerKey, sessionId, handler);
+        /// <param name="filter">Optional event filter.</param>
+        public void AddHandler(Func<TInterface, string> getName, Guid handlerKey, Guid sessionId, Delegate handler, IEventFilter filter = null) =>
+            Hub.AddHandler(getName(null), handlerKey, sessionId, handler, filter);
 
         /// <summary>
         /// Adds the handler for the given event or delegate property.
@@ -653,8 +704,9 @@ public class ServiceEventHub
         /// <param name="handlerKey">Unique handler key of the client delegate.</param>
         /// <param name="sessionId">Session identifier of the subscriber.</param>
         /// <param name="handler">Event handler to add.</param>
-        public void AddHandler(string name, Guid handlerKey, Guid sessionId, Delegate handler) =>
-            Hub.AddHandler(name, handlerKey, sessionId, handler);
+        /// <param name="filter">Optional event filter.</param>
+        public void AddHandler(string name, Guid handlerKey, Guid sessionId, Delegate handler, IEventFilter filter = null) =>
+            Hub.AddHandler(name, handlerKey, sessionId, handler, filter);
 
         /// <summary>
         /// Removes a single occurrence of the handler with the specified key.

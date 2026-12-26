@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using CoreRemoting.RemoteDelegates.EventFilters;
 
 namespace CoreRemoting.Serialization.NeoBinary;
 
@@ -58,19 +59,19 @@ public class NeoBinaryTypeValidator
 	/// </summary>
 	public bool AllowDynamicAssemblies { get; set; } = false;
 
-/// <summary>
-/// Validates a type for secure deserialization.
-/// </summary>
-/// <param name="type">Type to validate</param>
-/// <exception cref="NeoBinaryUnsafeDeserializationException">Thrown when type is not allowed</exception>
-public void ValidateType(Type type)
-{
-    if (type == null)
-        throw new ArgumentNullException(nameof(type));
+	/// <summary>
+	/// Validates a type for secure deserialization.
+	/// </summary>
+	/// <param name="type">Type to validate</param>
+	/// <exception cref="NeoBinaryUnsafeDeserializationException">Thrown when type is not allowed</exception>
+	public void ValidateType(Type type)
+	{
+		if (type == null)
+			throw new ArgumentNullException(nameof(type));
 
-    // Always allow CustomSerializationData for ICustomSerialization support
-    if (type == typeof(CustomSerializationData))
-        return;
+		// Always allow CustomSerializationData for ICustomSerialization support
+		if (type == typeof(CustomSerializationData))
+			return;
 
 		// Check if type is explicitly blocked
 		if (_blockedTypes.Contains(type))
@@ -100,6 +101,10 @@ public void ValidateType(Type type)
 		if (!AllowDynamicAssemblies && type.Assembly.IsDynamic)
 			throw new NeoBinaryUnsafeDeserializationException(
 				$"Type '{type.FullName}' from dynamic assembly is not allowed.");
+
+		// Allow event filter types that are registered in the EventFilterRegistry
+		if (typeof(IEventFilter).IsAssignableFrom(type) && EventFilterRegistry.IsRegistered(type))
+			return;
 
 		// Check if type is explicitly allowed
 		if (_allowedTypes.Contains(type))

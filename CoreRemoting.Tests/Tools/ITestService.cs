@@ -1,6 +1,7 @@
 using System;
 using System.Data;
 using System.Threading.Tasks;
+using CoreRemoting.RemoteDelegates;
 using CoreRemoting.Tests.ExternalTypes;
 
 namespace CoreRemoting.Tests.Tools;
@@ -16,6 +17,8 @@ public interface ITestService : IBaseService
 
     event EventHandler<HeavyweightObjectSimulator> HeavyEvent;
 
+    event EventHandler<SessionEventArgs> SessionEvent;
+
     object TestMethod(object arg);
 
     object LongRunnigTestMethod(int timeout);
@@ -25,6 +28,8 @@ public interface ITestService : IBaseService
     void FireServiceEvent();
 
     void FireCustomDelegateEvent();
+
+    void FireSessionEvent();
 
     int FireHeavyEvents(params int[] delays);
 

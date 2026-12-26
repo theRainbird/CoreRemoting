@@ -1,0 +1,16 @@
+﻿namespace CoreRemoting.RemoteDelegates.EventFilters;
+
+/// <summary>
+/// Interface for event filtering.
+/// </summary>
+public interface IEventFilter
+{
+    /// <summary>
+    /// Determines whether this filter allows invoking the event handler.
+    /// </summary>
+    /// <param name="parameters">Event parameters (typically, object sender and EventArgs args).</param>
+    /// <returns>
+    ///   <c>true</c> if invocation is allowed; otherwise, <c>false</c>.
+    /// </returns>
+    bool AllowInvocation(params object[] parameters);
+}

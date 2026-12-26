@@ -1,0 +1,95 @@
+﻿using System;
+
+namespace CoreRemoting.RemoteDelegates.EventFilters;
+
+/// <summary>
+/// Represents filtered event handler of type System.EventHandler.
+/// </summary>
+internal class FilteredSystemEventHandler : IFilteredEventHandler
+{
+    /// <summary>
+    /// Initializes a new instance of the FilteredSystemEventHandler class.
+    /// </summary>
+    /// <param name="eventHandler">The event handler.</param>
+    /// <param name="eventFilter">The event filter.</param>
+    /// <param name="filterLocally">Whether the filter should also work when used locally.</param>
+    public FilteredSystemEventHandler(EventHandler eventHandler, IEventFilter eventFilter, bool filterLocally)
+    {
+        ExtractSourceHandler(eventHandler, out eventHandler, out var sourceFilter);
+
+        EventHandler = eventHandler;
+        EventFilter = eventFilter.Combine(sourceFilter);
+        FilterLocally = filterLocally;
+    }
+
+    private void ExtractSourceHandler(EventHandler eventHandler, out EventHandler sourceHandler, out IEventFilter sourceFilter)
+    {
+        if (eventHandler == null)
+            throw new ArgumentNullException(nameof(eventHandler));
+
+        sourceHandler = eventHandler;
+        sourceFilter = default;
+
+        while (sourceHandler.Target is IFilteredEventHandler)
+        {
+            var filtered = sourceHandler.Target as IFilteredEventHandler;
+            sourceHandler = filtered.EventHandler as EventHandler;
+            sourceFilter = filtered.EventFilter.Combine(sourceFilter);
+        }
+    }
+
+    internal void Invoke(object sender, EventArgs args)
+    {
+        if (FilterLocally)
+        {
+            // filter event at the client-side, if invoked locally
+            var newArgs = new object[] { sender, args };
+            if (EventFilter != null && !EventFilter.AllowInvocation(newArgs))
+            {
+                return;
+            }
+
+            if (!ReferenceEquals(newArgs[1], args))
+            {
+                args = newArgs[1] as EventArgs;
+            }
+        }
+
+        // invoke client handler
+        if (EventHandler != null)
+        {
+            EventHandler(sender, args);
+        }
+    }
+
+    /// <summary>
+    /// Gets the event handler.
+    /// </summary>
+    public EventHandler EventHandler { get; }
+
+    /// <summary>
+    /// Gets the event filter.
+    /// </summary>
+    public IEventFilter EventFilter { get; }
+
+    /// <summary>
+    /// Performs an implicit conversion from FilteredSystemEventHandler to System.EventHandler.
+    /// </summary>
+    /// <param name="filteredEventHandler">The filtered event handler.</param>
+    /// <returns>
+    /// The result of the conversion.
+    /// </returns>
+    public static implicit operator EventHandler(FilteredSystemEventHandler filteredEventHandler)
+    {
+        return filteredEventHandler.Invoke;
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether this event filter should also work locally.
+    /// </summary>
+    public bool FilterLocally { get; set; }
+
+    Delegate IFilteredEventHandler.EventHandler => EventHandler;
+
+    IEventFilter IFilteredEventHandler.EventFilter => EventFilter;
+}

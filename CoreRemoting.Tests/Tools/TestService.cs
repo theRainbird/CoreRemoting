@@ -3,7 +3,9 @@ using System.Data;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using CoreRemoting.RemoteDelegates;
 using CoreRemoting.Tests.ExternalTypes;
+using DryIoc;
 
 namespace CoreRemoting.Tests.Tools;
 
@@ -23,6 +25,8 @@ public class TestService : ITestService
     public event ServerEventHandler CustomDelegateEvent;
 
     public event EventHandler<HeavyweightObjectSimulator> HeavyEvent;
+
+    public event EventHandler<SessionEventArgs> SessionEvent;
 
     public object TestMethod(object arg)
     {
@@ -67,6 +71,13 @@ public class TestService : ITestService
         }
 
         return args.Length;
+    }
+
+    public void FireSessionEvent()
+    {
+        // parameterless ctor picks SessionID from RemotingSession.Current:
+        // when fired via RPC, that's the calling session
+        SessionEvent?.Invoke(null, new SessionEventArgs());
     }
 
     public void OneWayMethod()

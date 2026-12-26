@@ -12,6 +12,7 @@ using CoreRemoting.Channels;
 using CoreRemoting.DependencyInjection;
 using CoreRemoting.Encryption;
 using CoreRemoting.RemoteDelegates;
+using CoreRemoting.RemoteDelegates.EventFilters;
 using CoreRemoting.RpcMessaging;
 using CoreRemoting.Serialization;
 using CoreRemoting.Threading;
@@ -708,6 +709,7 @@ public sealed class RemotingSession : IAsyncDisposable
         var oneWay = false;
         var registration = default(ServiceRegistration);
         var eventHandlerKey = default(Guid);
+        var eventFilter = default(IEventFilter);
 
         try
         {
@@ -725,7 +727,7 @@ public sealed class RemotingSession : IAsyncDisposable
 
             eventHandlerKey = SubscriptionTracker.ExtractHandlerKey(parameterValues);
 
-            parameterValues = MapArguments(parameterValues, parameterTypes);
+            parameterValues = MapArguments(parameterValues, parameterTypes, out eventFilter);
             serverRpcContext.MethodCallParameterValues = parameterValues;
             serverRpcContext.MethodCallParameterTypes = parameterTypes;
 
@@ -788,7 +790,7 @@ public sealed class RemotingSession : IAsyncDisposable
 
                     // event accessor is called
                     HandleEventSubscription(serverRpcContext.EventHub,
-                        eventName, subscription, eventHandlerKey, serverRpcContext.MethodCallParameterValues);
+                        eventName, subscription, eventHandlerKey, eventFilter, serverRpcContext.MethodCallParameterValues);
                     result = null;
                 }
                 else
@@ -995,7 +997,7 @@ public sealed class RemotingSession : IAsyncDisposable
         return returnValue;
     }
 
-    private void HandleEventSubscription(ServiceEventHub eventHub, string eventName, bool subscription, Guid eventHandlerKey, object[] parameters)
+    private void HandleEventSubscription_unused(ServiceEventHub eventHub, string eventName, bool subscription, Guid eventHandlerKey, IEventFilter eventFilter, object[] parameters)
     {
         if (parameters == null || parameters.Length != 1)
             return;
@@ -1005,7 +1007,29 @@ public sealed class RemotingSession : IAsyncDisposable
             return;
 
         if (subscription)
-            eventHub.AddHandler(eventName, eventHandlerKey, _sessionId, eventHandler);
+        {
+            // resolve auto-attached session filter placeholders against the current session id
+            // to make sure that automatic session filter survives server restart
+            eventFilter = eventFilter.ResolveAutoSessionFilter(_sessionId);
+            eventHub.AddHandler(eventName, eventHandlerKey, _sessionId, eventHandler, eventFilter);
+            return;
+        }
+
+        // unsubscription
+        eventHub.RemoveHandler(eventName, eventHandlerKey);
+    }
+
+    private void HandleEventSubscription(ServiceEventHub eventHub, string eventName, bool subscription, Guid eventHandlerKey, IEventFilter eventFilter, object[] parameters)
+    {
+        if (parameters == null || parameters.Length != 1)
+            return;
+
+        var eventHandler = parameters[0] as Delegate;
+        if (eventHandler == null)
+            return;
+
+        if (subscription)
+            eventHub.AddHandler(eventName, eventHandlerKey, _sessionId, eventHandler, eventFilter);
         else
             eventHub.RemoveHandler(eventName, eventHandlerKey);
     }
@@ -1070,17 +1094,21 @@ public sealed class RemotingSession : IAsyncDisposable
     /// <param name="arguments">Array of parameter values</param>
     /// <param name="argumentTypes">Array of parameter types</param>
     /// <returns>Array of arguments (includes mapped ones)</returns>
-    private object[] MapArguments(object[] arguments, Type[] argumentTypes)
+    private object[] MapArguments(object[] arguments, Type[] argumentTypes, out IEventFilter eventFilter)
     {
-        object[] mappedArguments = new object[arguments.Length];
+        eventFilter = null;
+        var mappedArguments = new object[arguments.Length];
 
-        for (int i = 0; i < arguments.Length; i++)
+        for (var i = 0; i < arguments.Length; i++)
         {
             var argument = arguments[i];
             var type = argumentTypes[i];
 
-            if (MapDelegateArgument(argument, out var mappedArgument))
+            if (MapDelegateArgument(argument, out var mappedArgument, out var filter))
+            {
                 mappedArguments[i] = mappedArgument;
+                eventFilter = filter;
+            }
             else if (MapLinqExpressionArgument(type, argument, out mappedArgument))
                 mappedArguments[i] = mappedArgument;
             else
@@ -1097,13 +1125,16 @@ public sealed class RemotingSession : IAsyncDisposable
     /// <param name="mappedArgument">Out: argument value where delegate value is mapped into delegate proxy</param>
     /// <returns>True if mapping applied, otherwise false</returns>
     /// <exception cref="ArgumentNullException">Thrown if no session is provided</exception>
-    private bool MapDelegateArgument(object argument, out object mappedArgument)
+    private bool MapDelegateArgument(object argument, out object mappedArgument, out IEventFilter filter)
     {
         if (!(argument is RemoteDelegateInfo remoteDelegateInfo))
         {
             mappedArgument = argument;
+            filter = null;
             return false;
         }
+
+        filter = remoteDelegateInfo.Filter;
 
         if (_delegateProxyCache.TryGetValue(remoteDelegateInfo.HandlerKey, out var value))
         {
@@ -1113,7 +1144,7 @@ public sealed class RemotingSession : IAsyncDisposable
 
         var delegateType = Type.GetType(remoteDelegateInfo.DelegateTypeName);
 
-        // Forge a delegate proxy and initiate remote delegate invocation, when it is invoked
+        // forge a delegate proxy and initiate remote delegate invocation, when it is invoked
         var delegateProxy =
             _delegateProxyFactory.Create(delegateType, delegateArgs =>
                 RemoteDelegateInvocation
